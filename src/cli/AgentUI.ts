@@ -17,9 +17,12 @@ import packageJson from "../../package.json";
 
 export class AgentUI {
     
-    private static theme = gradient(["#22D3EE", "#818CF8", "#E879F9"]);
-    private static accentTheme = gradient(["#38BDF8", "#A78BFA"]);
-    private static cosmosBadgeTheme = gradient(["#E879F9", "#38BDF8"]);
+    // Calm, low-glare palette: soft ice-blue accent on neutral slate grays.
+    private static theme = gradient(["#7DD3FC", "#CBD5E1"]);
+    private static accentTheme = gradient(["#7DD3FC", "#BAE6FD"]);
+    private static readonly muted = chalk.hex("#64748B");
+    private static readonly subtle = chalk.hex("#475569");
+    private static readonly softWhite = chalk.hex("#E2E8F0");
     static readonly packageVersion = packageJson.version;
     private static readonly displayVersion = `v${packageJson.version.split(".")[0] || "3"}`;
     private static activeProvider: ProviderId = "gemini";
@@ -127,9 +130,9 @@ export class AgentUI {
     private static printResponseHeader(): void {
         console.log("");
         const now = new Date();
-        const time = chalk.hex("#64748B")(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
-        const modelTag = chalk.hex("#38BDF8")(this.formatResponseModelTag());
-        console.log("  " + this.accentTheme("◆ rexa") + chalk.hex("#475569")(" · ") + modelTag + chalk.hex("#475569")(" · ") + time);
+        const time = this.muted(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
+        const modelTag = this.muted(this.formatResponseModelTag());
+        console.log("  " + this.softWhite.bold("rexa") + this.subtle(" · ") + modelTag + this.subtle(" · ") + time);
         console.log("");
     }
 
@@ -144,43 +147,30 @@ export class AgentUI {
         }
     }
 
-    private static buildHeaderLine(mode: AgentMode): { line: string; width: number } {
-        const label = `REXA ${this.displayVersion} · COSMOS`;
-        const tag = "Multi-Model Autonomous Engine";
-        const togglePlain = mode === "plan" ? "[PLAN] / ACT  · Tab" : "PLAN / [ACT]  · Tab";
-        const content = `${label}  │  ${tag}  │  ${togglePlain}`;
-        const width = content.length + 4;
-
+    private static buildHeaderLine(mode: AgentMode): { line: string } {
         const modeLabel = (target: AgentMode) => {
             if (target !== mode) {
-                return chalk.hex("#64748B")(target.toUpperCase());
+                return this.muted(target.toUpperCase());
             }
             return target === "act"
-                ? chalk.hex("#34D399").bold("[ACT]")
-                : chalk.hex("#FBBF24").bold("[PLAN]");
+                ? chalk.hex("#6EE7B7").bold("ACT")
+                : chalk.hex("#FCD34D").bold("PLAN");
         };
-        const border = chalk.hex("#6366F1");
-        const sep = chalk.hex("#475569");
         const line =
-            border("│  ") +
-            this.accentTheme(label) +
-            sep("  │  ") +
-            chalk.hex("#CBD5E1")(tag) +
-            sep("  │  ") +
+            "  " +
+            this.softWhite.bold(`REXA ${this.displayVersion}`) +
+            this.subtle(" · ") +
+            chalk.hex("#7DD3FC")("COSMOS") +
+            this.subtle("   │   ") +
             modeLabel("plan") +
-            sep(" / ") +
+            this.subtle(" / ") +
             modeLabel("act") +
-            sep("  · Tab  ") +
-            border("│");
-        return { line, width };
+            this.muted("  (Tab)");
+        return { line };
     }
 
     private static displayHeader(mode: AgentMode = "act"): void {
-        const { line, width } = this.buildHeaderLine(mode);
-        const border = chalk.hex("#6366F1");
-        console.log(border(`╭${"─".repeat(width)}╮`));
-        console.log(line);
-        console.log(border(`╰${"─".repeat(width)}╯`));
+        console.log(this.buildHeaderLine(mode).line);
     }
 
     private static updateHeaderMode(mode: AgentMode, composerContentRows: number = 0): void {
@@ -253,32 +243,23 @@ export class AgentUI {
         for (const line of logoLines) {
             console.log("  " + this.theme(line.padEnd(logoWidth)));
         }
-        const badge = "✦  C O S M O S  ✦";
-        const badgePad = " ".repeat(Math.max(0, Math.floor((logoWidth - badge.length) / 2)));
-        console.log("  " + badgePad + this.cosmosBadgeTheme(badge));
         console.log("");
         this.displayHeader(mode);
         console.log(
-            chalk.hex("#475569")("  ◆ ") +
-                chalk.hex("#38BDF8")(this.formatActiveSettings()),
+            "  " +
+                this.muted(
+                    `${providerDisplayName(this.activeSettings.provider)} · ${this.formatResponseModelTag()}`,
+                ) +
+                this.subtle("   ·   ") +
+                this.muted("/model  /provider  /reasoning  /help"),
         );
-        console.log(
-            chalk.hex("#64748B")("  Commands: ") +
-                chalk.hex("#A78BFA")("/model") +
-                chalk.hex("#475569")(" · ") +
-                chalk.hex("#A78BFA")("/provider") +
-                chalk.hex("#475569")(" · ") +
-                chalk.hex("#A78BFA")("/reasoning") +
-                chalk.hex("#475569")(" · ") +
-                chalk.hex("#94A3B8")("/diff · /undo · /help"),
-        );
-
         console.log("");
         console.log(
-            chalk.hex("#E879F9").bold("  ❯ ") +
-                chalk.hex("#94A3B8")("Yo, it's me... ") +
-                this.accentTheme("REXA COSMOS") +
-                chalk.hex("#94A3B8")(". What's the plan?"),
+            "  " +
+                chalk.hex("#7DD3FC")("❯ ") +
+                this.muted("Yo, it's me... ") +
+                this.softWhite("REXA") +
+                this.muted(". What's the plan?"),
         );
         console.log("");
     }
@@ -288,11 +269,10 @@ export class AgentUI {
         const resolved = path.resolve(workspace);
         const home = path.resolve(os.homedir());
         const isBroadWorkspace = resolved === home || resolved === path.parse(resolved).root;
-        this.headerToPromptRows = isBroadWorkspace ? 9 : 8;
+        this.headerToPromptRows = isBroadWorkspace ? 7 : 6;
 
-        // console.log(chalk.gray("  Workspace mounted read/write in sandbox: ") + chalk.white(resolved));
         if (isBroadWorkspace) {
-            console.log(chalk.yellow("  Warning: start REXA inside a project folder, not your home or drive root."));
+            console.log(chalk.hex("#FCD34D")("  Note: start REXA inside a project folder, not your home or drive root."));
         }
         console.log("");
     }
@@ -324,43 +304,28 @@ export class AgentUI {
                 const textWidth = Math.max(1, innerWidth - 3);
                 const contentLines = this.splitIntoDisplayLines(value, textWidth);
                 const borderColor = mode === "act"
-                    ? chalk.hex("#6366F1")
-                    : chalk.hex("#FBBF24");
+                    ? this.subtle
+                    : chalk.hex("#92702B");
                 const modeBadge = mode === "act"
-                    ? chalk.hex("#34D399").bold("[ACT]")
-                    : chalk.hex("#FBBF24").bold("[PLAN]");
-                const statusInfo = ` ${providerDisplayName(this.activeSettings.provider)} · ${this.activeSettings.model} · ${this.activeSettings.reasoning} `;
-                const statusHintRaw = ` [${mode.toUpperCase()}] ·${statusInfo}`;
-                const statusHint = this.truncateToWidth(statusHintRaw, Math.max(0, innerWidth - 4));
-                const availableTop = Math.max(0, innerWidth - statusHint.length);
-                const leftTop = Math.floor(availableTop / 2);
-                const rightTop = availableTop - leftTop;
-                const styledTopHint = statusHint === statusHintRaw
-                    ? " " + modeBadge + chalk.hex("#475569")(" ·") + chalk.hex("#38BDF8")(statusInfo)
-                    : chalk.hex("#38BDF8")(statusHint);
+                    ? chalk.hex("#6EE7B7")("ACT")
+                    : chalk.hex("#FCD34D")("PLAN");
+                const modelInfo = ` ${this.formatResponseModelTag()} `;
+                const labelRaw = ` ${mode.toUpperCase()} ·${modelInfo}`;
+                const labelText = this.truncateToWidth(labelRaw, Math.max(0, innerWidth - 6));
+                const styledLabel = labelText === labelRaw
+                    ? " " + modeBadge + this.subtle(" ·") + this.muted(modelInfo)
+                    : this.muted(labelText);
+                const rightFill = Math.max(0, innerWidth - 2 - labelText.length);
                 const top =
-                    borderColor("╭") +
-                    borderColor("─".repeat(leftTop)) +
-                    styledTopHint +
-                    borderColor("─".repeat(rightTop)) +
+                    borderColor("╭──") +
+                    styledLabel +
+                    borderColor("─".repeat(rightFill)) +
                     borderColor("╮");
-                const bottomHintRaw = innerWidth >= 56
-                    ? " Tab mode · /model · /reasoning · Enter send "
-                    : " Enter send ";
-                const bottomHint = this.truncateToWidth(bottomHintRaw, Math.max(0, innerWidth - 4));
-                const availableBottom = Math.max(0, innerWidth - bottomHint.length);
-                const leftBottom = Math.floor(availableBottom / 2);
-                const rightBottom = availableBottom - leftBottom;
-                const bottom =
-                    borderColor("╰") +
-                    borderColor("─".repeat(leftBottom)) +
-                    chalk.hex("#64748B")(bottomHint) +
-                    borderColor("─".repeat(rightBottom)) +
-                    borderColor("╯");
+                const bottom = borderColor(`╰${"─".repeat(innerWidth)}╯`);
                 const rows = contentLines.map((line, index) => {
                     const prefix = index === 0
-                        ? chalk.hex("#E879F9").bold(" ❯ ")
-                        : chalk.hex("#64748B")("   ");
+                        ? chalk.hex("#7DD3FC")(" ❯ ")
+                        : "   ";
                     const padding = " ".repeat(Math.max(0, textWidth - this.visibleLength(line)));
                     return borderColor("│") + prefix + line + padding + borderColor("│");
                 });
@@ -523,9 +488,9 @@ export class AgentUI {
         console.log("");
 
         const now = new Date();
-        const time = chalk.hex("#64748B")(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
-        const modelTag = chalk.hex("#38BDF8")(this.formatResponseModelTag());
-        console.log("  " + this.accentTheme("◆ rexa") + chalk.hex("#475569")(" · ") + modelTag + chalk.hex("#475569")(" · ") + time);
+        const time = this.muted(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
+        const modelTag = this.muted(this.formatResponseModelTag());
+        console.log("  " + this.softWhite.bold("rexa") + this.subtle(" · ") + modelTag + this.subtle(" · ") + time);
         console.log("");
 
         // Render markdown first, then wrap each output line
