@@ -5,6 +5,7 @@ import type { CheckpointStore } from "../tools/CheckpointStore";
 import { permissions } from "../tools/PermissionService";
 import { sandboxManager } from "../tools/ExecutionManager";
 import type { EvaluationCommands } from "../evaluation/EvaluationCommands";
+import type { ProviderCommands } from "./ProviderCommands";
 
 export interface LocalCommandResult {
     text: string;
@@ -29,6 +30,7 @@ export class LocalCommands {
                 default: false,
             }),
         private evaluations?: EvaluationCommands,
+        private providerCommands?: ProviderCommands,
     ) {}
 
     async handle(input: string): Promise<LocalCommandResult | null> {
@@ -39,8 +41,16 @@ export class LocalCommands {
         if (extra.length) {
             throw new Error("Too many command arguments.");
         }
+        const normalizedCommand = command?.toLowerCase() ?? "";
+        const providerResult = await this.providerCommands?.handle(
+            normalizedCommand,
+            arg,
+        );
+        if (providerResult !== undefined && providerResult !== null) {
+            return { text: providerResult };
+        }
         const evaluationResult = await this.evaluations?.handle(
-            command?.toLowerCase() ?? "",
+            normalizedCommand,
             arg,
         );
         if (evaluationResult !== undefined && evaluationResult !== null) {
@@ -108,7 +118,7 @@ export class LocalCommands {
             }
             case "/help":
                 return {
-                    text: "/continue · /resume-chat [id] · /new · /compact · /diff · /undo [checkpoint-id] · /permissions · /ps · /stop [process-id] · /evaluations [task-id] · /evaluation-task [name|auto] · /evaluation-baseline <run-id|clear> · /evaluation-retention [5-10:MiB] · /evaluation-export [target[:json|:md]] · /help",
+                    text: "/provider [name] · /model [id] · /reasoning [level|default] · /continue · /resume-chat [id] · /new · /compact · /diff · /undo [checkpoint-id] · /permissions · /ps · /stop [process-id] · /evaluations [task-id] · /evaluation-task [name|auto] · /evaluation-baseline <run-id|clear> · /evaluation-retention [5-10:MiB] · /evaluation-export [target[:json|:md]] · /help",
                 };
             default:
                 return {

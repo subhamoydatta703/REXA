@@ -28,6 +28,13 @@ import { InputGuardrails } from "../../src/guardrails/input/InputGuardrails";
 import { OutputGuardrails } from "../../src/guardrails/output/OutputGuardrails";
 import { ResearchAgent } from "../../src/agent/ResearchAgent";
 import { toAgentFriendlyError } from "../../src/utils/ErrorTranslator";
+import {
+    ProviderCommands,
+    resolveStartupSelection,
+    formatActiveProviderLine,
+} from "../../src/cli/ProviderCommands";
+import { LocalCommands } from "../../src/cli/LocalCommands";
+import { AgentUI } from "../../src/cli/AgentUI";
 import { ThinkingLevel } from "@google/genai";
 import {
     DEFAULT_GEMINI_MODEL,
@@ -357,6 +364,22 @@ test("catalog validates provider/model/effort combinations without claiming adap
     const catalog = new ModelCatalog();
     expect(catalog.list("gemini").map((model) => model.id)).toEqual([
         DEFAULT_GEMINI_MODEL,
+        "gemini-4-carbon",
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+    ]);
+    expect(catalog.list("openai").map((model) => model.id)).toEqual([
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
+    ]);
+    expect(catalog.list("anthropic").map((model) => model.id)).toEqual([
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "claude-haiku-5-5",
+        "claude-fable-5-2",
+        "claude-sonnet-4-6",
     ]);
     expect(
         catalog.validateSettings({
@@ -367,14 +390,14 @@ test("catalog validates provider/model/effort combinations without claiming adap
     expect(
         catalog.validateSettings({
             provider: "openai",
-            model: "gpt-5",
-            reasoning: "minimal",
+            model: "gpt-6.2-sol",
+            reasoning: "xhigh",
         }).reasoning,
-    ).toBe("minimal");
+    ).toBe("xhigh");
     expect(
         catalog.validateSettings({
             provider: "anthropic",
-            model: "claude-sonnet-4-6",
+            model: "claude-sonnet-5-5",
             reasoning: "max",
         }).reasoning,
     ).toBe("max");
@@ -384,7 +407,8 @@ test("catalog validates provider/model/effort combinations without claiming adap
             model: DEFAULT_GEMINI_MODEL,
             reasoning: "minimal",
         },
-        { provider: "openai", model: "gpt-5", reasoning: "max" },
+        { provider: "openai", model: "gpt-6.2-sol", reasoning: "none" },
+        { provider: "openai", model: "gpt-5", reasoning: "high" },
         { provider: "openai", model: DEFAULT_GEMINI_MODEL },
         { provider: "unknown", model: "anything" },
         { provider: "gemini", model: "made-up-model" },
@@ -470,7 +494,7 @@ test("discovery failure uses verified fallback and cancellation never becomes fa
     const fallback = await catalog.discover("openai", fail);
     expect(fallback.source).toBe("catalog");
     expect(fallback.warning).toContain("not confirmed");
-    await catalog.discover("openai", async () => ["gpt-5"]);
+    await catalog.discover("openai", async () => ["gpt-6.2-sol"]);
     expect(
         (await catalog.discover("openai", fail, { refresh: true })).source,
     ).toBe("cache");
@@ -695,11 +719,11 @@ test("Phase 3 OpenAIProvider streams text, assembles fragmented repeated tool ca
             },
             models: {
                 list: async () => ({
-                    data: [{ id: "gpt-5" }, { id: "unknown-openai-model" }],
+                    data: [{ id: "gpt-6.2-sol" }, { id: "unknown-openai-model" }],
                 }),
             },
         },
-        { model: "gpt-5", reasoning: "high" },
+        { model: "gpt-6.2-sol", reasoning: "high" },
     );
 
     const first = await provider.generate(
@@ -713,7 +737,7 @@ test("Phase 3 OpenAIProvider streams text, assembles fragmented repeated tool ca
         { id: "call_b", name: "read_file", params: { path: "b.ts" } },
     ]);
     expect(first.native?.provider).toBe("openai");
-    expect(first.native?.model).toBe("gpt-5");
+    expect(first.native?.model).toBe("gpt-6.2-sol");
     expect(capturedRequests[0]?.reasoning).toEqual({ effort: "high" });
     expect(capturedRequests[0]?.instructions).toBe("System prompt");
 
@@ -742,7 +766,7 @@ test("Phase 3 OpenAIProvider streams text, assembles fragmented repeated tool ca
                     native: { provider: "gemini", model: DEFAULT_GEMINI_MODEL, data: [] },
                 },
             ],
-            "gpt-5",
+            "gpt-6.2-sol",
         ),
     ).toThrow("Incompatible");
 
@@ -750,7 +774,7 @@ test("Phase 3 OpenAIProvider streams text, assembles fragmented repeated tool ca
     const listed = await catalog.discover("openai", (signal) =>
         provider.listModels(signal),
     );
-    expect(listed.models.map((m) => m.id)).toEqual(["gpt-5"]);
+    expect(listed.models.map((m) => m.id)).toEqual(["gpt-6.2-sol"]);
 });
 
 test("Phase 3 OpenAIProvider rejects malformed tool arguments, normalizes errors, retries transiently, and propagates cancellation", async () => {
@@ -1106,13 +1130,13 @@ test("Phase 3 AnthropicProvider rejects malformed JSON, retries transient 529, a
 test("Phase 4 ProviderFactory and ProviderManager lock task snapshots and validate switches", async () => {
     expect(() =>
         createProvider(
-            { provider: "openai", model: "gpt-5", reasoning: "high" },
+            { provider: "openai", model: "gpt-6.2-sol", reasoning: "high" },
             "   ",
         ),
     ).toThrow("Missing API key");
     expect(
         createProvider(
-            { provider: "openai", model: "gpt-5", reasoning: "high" },
+            { provider: "openai", model: "gpt-6.2-sol", reasoning: "high" },
             "test-openai",
         ),
     ).toBeInstanceOf(OpenAIProvider);
@@ -1120,7 +1144,7 @@ test("Phase 4 ProviderFactory and ProviderManager lock task snapshots and valida
         createProvider(
             {
                 provider: "anthropic",
-                model: "claude-sonnet-4-6",
+                model: "claude-sonnet-5-5",
                 reasoning: "max",
             },
             "test-anthropic",
@@ -1129,7 +1153,7 @@ test("Phase 4 ProviderFactory and ProviderManager lock task snapshots and valida
 
     const calls: string[] = [];
     const manager = await ProviderManager.create(
-        { provider: "openai", model: "gpt-5", reasoning: "high" },
+        { provider: "openai", model: "gpt-6.2-sol", reasoning: "high" },
         {
             getApiKey: async (provider) =>
                 provider === "openai"
@@ -1152,7 +1176,7 @@ test("Phase 4 ProviderFactory and ProviderManager lock task snapshots and valida
         await expect(
             manager.select({
                 provider: "anthropic",
-                model: "claude-sonnet-4-6",
+                model: "claude-sonnet-5-5",
                 reasoning: "low",
             }),
         ).rejects.toThrow("while a task is running");
@@ -1172,11 +1196,11 @@ test("Phase 4 ProviderFactory and ProviderManager lock task snapshots and valida
 
     await manager.select({
         provider: "anthropic",
-        model: "claude-sonnet-4-6",
+        model: "claude-sonnet-5-5",
         reasoning: "low",
     });
     await facade.generate([{ role: "user", content: "second" }]);
-    expect(calls).toEqual(["openai:gpt-5", "anthropic:claude-sonnet-4-6"]);
+    expect(calls).toEqual(["openai:gpt-6.2-sol", "anthropic:claude-sonnet-5-5"]);
 });
 
 test("Phase 4 OpenAI-only and Anthropic-only full orchestration runs without any Google API calls", async () => {
@@ -1305,4 +1329,235 @@ test("Phase 4 guardrails and ErrorTranslator preserve safety checks and provider
         { provider: "anthropic" },
     );
     expect(anthropicRate.userMessage).toContain("Anthropic");
+});
+
+test("Phase 5 ProviderCommands handles interactive and direct /provider, /model reasoning submenu, and /reasoning", async () => {
+    const keys: Record<string, string | undefined> = {
+        gemini: "k-gemini",
+        openai: "k-openai",
+    };
+    const saved: Record<string, unknown> = {};
+    const preferences: {
+        active?: { provider: "gemini" | "openai" | "anthropic"; model: string; reasoning: "default" | "low" | "medium" | "high" | "max" | "minimal" };
+        remembered: Partial<Record<"gemini" | "openai" | "anthropic", { provider: "gemini" | "openai" | "anthropic"; model: string; reasoning: "default" | "low" | "medium" | "high" | "max" | "minimal" }>>;
+    } = {
+        remembered: {
+            openai: { provider: "openai", model: "gpt-6.2-sol", reasoning: "high" },
+        },
+    };
+    const manager = await ProviderManager.create(
+        {
+            provider: "gemini",
+            model: DEFAULT_GEMINI_MODEL,
+            reasoning: "default",
+        },
+        {
+            getApiKey: async (p) => keys[p],
+            createAdapter: () => ({
+                generate: async () => ({ role: "assistant", text: "ok" }),
+            }),
+        },
+    );
+
+    const uiUpdates: string[] = [];
+    const menuAnswers: unknown[] = [];
+    const seenMenus: unknown[][] = [];
+    const commands = new ProviderCommands({
+        providerManager: manager,
+        interactive: true,
+        getPreferences: async () => preferences,
+        getKey: async (p) => keys[p],
+        readKey: async () => "entered-anthropic-key",
+        saveKey: async (p, key) => {
+            keys[p] = key;
+        },
+        saveSettings: async (settings) => {
+            saved.latest = settings;
+            preferences.active = settings as never;
+            preferences.remembered[settings.provider] = settings as never;
+        },
+        choose: async (_message, choices) => {
+            seenMenus.push(choices);
+            const next = menuAnswers.shift();
+            if (next === "__CANCEL__") {
+                throw new Error("cancelled");
+            }
+            const firstSelectable = choices.find(
+                (entry) => "value" in entry,
+            ) as { value: unknown } | undefined;
+            return (next ?? firstSelectable?.value) as never;
+        },
+        onSettingsChanged: (settings) => {
+            AgentUI.setActiveSettings(settings);
+            uiUpdates.push(AgentUI.formatActiveSettings());
+        },
+    });
+
+    // Direct /provider openai restores remembered high reasoning
+    const toOpenAI = await commands.handle("/provider", "openai");
+    expect(toOpenAI).toContain("Provider: OpenAI | Model: gpt-6.2-sol | Reasoning: high");
+    expect(manager.getSettings()).toEqual({
+        provider: "openai",
+        model: "gpt-6.2-sol",
+        reasoning: "high",
+    });
+
+    // Direct /provider claude alias prompts for missing key and saves it
+    const toClaude = await commands.handle("/provider", "claude");
+    expect(toClaude).toContain(
+        "Provider: Anthropic | Model: claude-sonnet-5-5 | Reasoning: default",
+    );
+    expect(keys.anthropic).toBe("entered-anthropic-key");
+
+    // Interactive /model shows all providers grouped under headings, then opens reasoning submenu
+    menuAnswers.push("anthropic/claude-opus-5-5", "max");
+    const interactiveModel = await commands.handle("/model");
+    expect(interactiveModel).toContain("Model: claude-opus-5-5");
+    expect(interactiveModel).toContain("Reasoning: max");
+    expect(manager.getSettings()).toEqual({
+        provider: "anthropic",
+        model: "claude-opus-5-5",
+        reasoning: "max",
+    });
+    const modelMenuText = JSON.stringify(seenMenus[0]);
+    expect(modelMenuText).toContain("Gemini (configured)");
+    expect(modelMenuText).toContain("OpenAI (configured)");
+    expect(modelMenuText).toContain("Anthropic (configured)");
+
+    // Direct /model switches across providers automatically
+    const crossProviderModel = await commands.handle("/model", "gpt-6.1-terra");
+    expect(crossProviderModel).toContain(
+        "Provider: OpenAI | Model: gpt-6.1-terra | Reasoning: default",
+    );
+    expect(manager.getSettings().provider).toBe("openai");
+
+    // Direct /reasoning default clears explicit override
+    const resetReasoning = await commands.handle("/reasoning", "default");
+    expect(resetReasoning).toContain("Reasoning: default");
+    expect(manager.getSettings().reasoning).toBe("default");
+
+    // Cancelled menu leaves active settings untouched
+    menuAnswers.push("__CANCEL__");
+    const cancelled = await commands.handle("/reasoning");
+    expect(cancelled).toContain("cancelled");
+    expect(manager.getSettings().reasoning).toBe("default");
+
+    // Unsupported model or reasoning fails without mutating active settings
+    await expect(commands.handle("/model", "made-up-model")).rejects.toThrow(
+        "Unknown model",
+    );
+    await expect(commands.handle("/reasoning", "minimal")).rejects.toThrow(
+        "Unsupported reasoning",
+    );
+
+    // Mid-task switch is rejected
+    await manager.runWithTaskSnapshot(async () => {
+        await expect(commands.handle("/provider", "gemini")).rejects.toThrow(
+            "while a task is running",
+        );
+    });
+
+    // LocalCommands wires /help and rejects extra args
+    const local = new LocalCommands(
+        {
+            listSessions: async () => [],
+            resumeSession: async () => ({
+                id: "1",
+                mode: "act",
+                previousStatus: "idle",
+            }),
+            newSession: async () => "2",
+            compactSession: async () => "compacted",
+        },
+        {} as never,
+        undefined,
+        undefined,
+        undefined,
+        commands,
+    );
+    const help = await local.handle("/help");
+    expect(help?.text).toContain("/provider");
+    expect(help?.text).toContain("/model");
+    expect(help?.text).toContain("/reasoning");
+    await expect(local.handle("/provider openai extra")).rejects.toThrow(
+        "Too many command arguments",
+    );
+    expect(uiUpdates.at(-1)).toBe(formatActiveProviderLine(manager.getSettings()));
+});
+
+test("Phase 5 ProviderCommands handles fixed thinking, persistence failure, non-interactive errors, and startup flags", async () => {
+    const fixedCatalog = new ModelCatalog([
+        {
+            provider: "openai",
+            id: "gpt-fixed",
+            displayName: "GPT Fixed",
+            tools: true,
+            streaming: true,
+            reasoning: { kind: "fixed", levels: [] },
+            sources: ["https://developers.openai.com/api/docs/models/gpt-5"],
+            reviewedAt: "2026-10-13",
+        },
+    ]);
+    const manager = await ProviderManager.create(
+        { provider: "openai", model: "gpt-fixed", reasoning: "default" },
+        {
+            catalog: fixedCatalog,
+            getApiKey: async () => "k-openai",
+            createAdapter: () => ({
+                generate: async () => ({ role: "assistant", text: "ok" }),
+            }),
+        },
+    );
+    const commands = new ProviderCommands(
+        {
+            providerManager: manager,
+            interactive: false,
+            getPreferences: async () => ({ remembered: {} }),
+            getKey: async () => "k-openai",
+            saveKey: async () => {},
+            saveSettings: async () => {
+                throw new Error("disk full");
+            },
+        },
+        fixedCatalog,
+    );
+
+    // Fixed thinking explains instead of offering invalid options
+    expect(await commands.handle("/reasoning")).toContain("fixed thinking");
+    await expect(commands.handle("/reasoning", "high")).rejects.toThrow(
+        "fixed thinking",
+    );
+
+    // Non-interactive menu errors clearly
+    await expect(commands.handle("/provider")).rejects.toThrow("requires a terminal");
+    await expect(commands.handle("/model")).rejects.toThrow("requires a terminal");
+
+    // Persistence failure keeps active settings intact
+    await expect(commands.handle("/model", "gpt-fixed")).rejects.toThrow(
+        "disk full",
+    );
+
+    // Startup flag resolution shares ModelCatalog validation
+    const resolved = resolveStartupSelection(
+        { provider: "claude", reasoning: "max" },
+        {
+            active: {
+                provider: "openai",
+                model: "gpt-6.2-sol",
+                reasoning: "high",
+            },
+            remembered: {},
+        },
+    );
+    expect(resolved).toEqual({
+        provider: "anthropic",
+        model: "claude-sonnet-5-5",
+        reasoning: "max",
+    });
+    expect(() =>
+        resolveStartupSelection(
+            { provider: "gemini", reasoning: "max" },
+            { remembered: {} },
+        ),
+    ).toThrow("reasoning");
 });

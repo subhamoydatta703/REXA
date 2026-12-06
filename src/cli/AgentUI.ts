@@ -10,8 +10,9 @@ import { marked } from "marked";
 import { markedTerminal } from "marked-terminal";
 import * as readline from "node:readline";
 import type { AgentMode, PromptInput } from "../agent/AgentMode";
-import type { ProviderId } from "../providers/ProviderSettings";
+import type { ProviderId, ProviderSettings } from "../providers/ProviderSettings";
 import { providerDisplayName } from "../providers/ProviderFactory";
+import { DEFAULT_GEMINI_MODEL } from "../providers/gemini/GeminiProtocol";
 
 export class AgentUI {
     
@@ -20,9 +21,24 @@ export class AgentUI {
     private static accentTheme = gradient(["#ffff09ff","#ffff09ff"]);
     private static readonly version = "v2.0.0";
     private static activeProvider: ProviderId = "gemini";
+    private static activeSettings: ProviderSettings = {
+        provider: "gemini",
+        model: DEFAULT_GEMINI_MODEL,
+        reasoning: "default",
+    };
 
     static setActiveProvider(provider: ProviderId): void {
         this.activeProvider = provider;
+        this.activeSettings = { ...this.activeSettings, provider };
+    }
+
+    static setActiveSettings(settings: ProviderSettings): void {
+        this.activeProvider = settings.provider;
+        this.activeSettings = { ...settings };
+    }
+
+    static formatActiveSettings(settings: ProviderSettings = this.activeSettings): string {
+        return `Provider: ${providerDisplayName(settings.provider)} | Model: ${settings.model} | Reasoning: ${settings.reasoning}`;
     }
 
     private static readonly ansiPattern = /\x1b\[[0-9;]*m/g;
@@ -233,6 +249,10 @@ export class AgentUI {
         }
         console.log(this.theme(`╰${logoBorder}╯`));
         this.displayHeader(mode);
+        console.log(
+            chalk.gray("  ") +
+                chalk.cyan(this.formatActiveSettings()),
+        );
 
         console.log("");
         console.log(chalk.bold.yellow("  ❯ ") + chalk.gray("Yo, it's me... ") + chalk.bold.white("REXA") + chalk.gray(". What's the plan?"));
@@ -244,7 +264,7 @@ export class AgentUI {
         const resolved = path.resolve(workspace);
         const home = path.resolve(os.homedir());
         const isBroadWorkspace = resolved === home || resolved === path.parse(resolved).root;
-        this.headerToPromptRows = isBroadWorkspace ? 7 : 6;
+        this.headerToPromptRows = isBroadWorkspace ? 8 : 7;
 
         // console.log(chalk.gray("  Workspace mounted read/write in sandbox: ") + chalk.white(resolved));
         if (isBroadWorkspace) {
