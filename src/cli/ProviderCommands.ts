@@ -134,7 +134,8 @@ export class ProviderCommands {
                 }));
         this.choose =
             deps.choose ??
-            ((message, choices) => select({ message, choices }));
+            ((message, choices) =>
+                select({ message, choices, loop: false, pageSize: 18 }));
     }
 
     async restoreSessionSelection(

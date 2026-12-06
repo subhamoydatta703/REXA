@@ -17,9 +17,9 @@ import packageJson from "../../package.json";
 
 export class AgentUI {
     
-    private static theme = gradient(["#f9f908", "#38BDF8", "#818CF8"]);
-    
-    private static accentTheme = gradient(["#ffff09ff", "#38BDF8"]);
+    private static theme = gradient(["#22D3EE", "#818CF8", "#E879F9"]);
+    private static accentTheme = gradient(["#38BDF8", "#A78BFA"]);
+    private static cosmosBadgeTheme = gradient(["#E879F9", "#38BDF8"]);
     static readonly packageVersion = packageJson.version;
     private static readonly displayVersion = `v${packageJson.version.split(".")[0] || "3"}`;
     private static activeProvider: ProviderId = "gemini";
@@ -127,9 +127,9 @@ export class AgentUI {
     private static printResponseHeader(): void {
         console.log("");
         const now = new Date();
-        const time = chalk.gray(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
-        const modelTag = chalk.cyan(this.formatResponseModelTag());
-        console.log("  " + this.accentTheme("rexa") + chalk.gray(" · ") + modelTag + chalk.gray(" · ") + time);
+        const time = chalk.hex("#64748B")(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
+        const modelTag = chalk.hex("#38BDF8")(this.formatResponseModelTag());
+        console.log("  " + this.accentTheme("◆ rexa") + chalk.hex("#475569")(" · ") + modelTag + chalk.hex("#475569")(" · ") + time);
         console.log("");
     }
 
@@ -144,54 +144,53 @@ export class AgentUI {
         }
     }
 
-    private static displayHeader(mode: AgentMode = "act"): void {
+    private static buildHeaderLine(mode: AgentMode): { line: string; width: number } {
         const label = `REXA ${this.displayVersion} · COSMOS`;
         const tag = "Multi-Model Autonomous Engine";
-        const toggle = "[PLAN] ↹ ACT  · Tab switches";
-        const content = `${label}  |  ${tag}  |  ${toggle}`;
+        const togglePlain = mode === "plan" ? "[PLAN] / ACT  · Tab" : "PLAN / [ACT]  · Tab";
+        const content = `${label}  │  ${tag}  │  ${togglePlain}`;
         const width = content.length + 4;
 
-        const modeLabel = (target: AgentMode) => target === mode
-            ? chalk.cyan.bold(`[${target.toUpperCase()}]`)
-            : target.toUpperCase();
-        const headerLine =
-            chalk.gray("│  ") +
-            chalk.bold.white(label) +
-            chalk.gray("  |  ") +
-            chalk.bold.yellow(tag) +
-            chalk.gray("  |  ") +
+        const modeLabel = (target: AgentMode) => {
+            if (target !== mode) {
+                return chalk.hex("#64748B")(target.toUpperCase());
+            }
+            return target === "act"
+                ? chalk.hex("#34D399").bold("[ACT]")
+                : chalk.hex("#FBBF24").bold("[PLAN]");
+        };
+        const border = chalk.hex("#6366F1");
+        const sep = chalk.hex("#475569");
+        const line =
+            border("│  ") +
+            this.accentTheme(label) +
+            sep("  │  ") +
+            chalk.hex("#CBD5E1")(tag) +
+            sep("  │  ") +
             modeLabel("plan") +
-            chalk.gray(" ↹ ") +
+            sep(" / ") +
             modeLabel("act") +
-            chalk.gray("  · Tab switches  │");
+            sep("  · Tab  ") +
+            border("│");
+        return { line, width };
+    }
 
-        console.log(chalk.gray(`╭${"─".repeat(width)}╮`));
-        console.log(headerLine);
-        console.log(chalk.gray(`╰${"─".repeat(width)}╯`));
+    private static displayHeader(mode: AgentMode = "act"): void {
+        const { line, width } = this.buildHeaderLine(mode);
+        const border = chalk.hex("#6366F1");
+        console.log(border(`╭${"─".repeat(width)}╮`));
+        console.log(line);
+        console.log(border(`╰${"─".repeat(width)}╯`));
     }
 
     private static updateHeaderMode(mode: AgentMode, composerContentRows: number = 0): void {
-        const label = `REXA ${this.displayVersion} · COSMOS`;
-        const tag = "Multi-Model Autonomous Engine";
-        const modeLabel = (target: AgentMode) => target === mode
-            ? chalk.cyan.bold(`[${target.toUpperCase()}]`)
-            : target.toUpperCase();
-        const headerLine =
-            chalk.gray("│  ") +
-            chalk.bold.white(label) +
-            chalk.gray("  |  ") +
-            chalk.bold.yellow(tag) +
-            chalk.gray("  |  ") +
-            modeLabel("plan") +
-            chalk.gray(" ↹ ") +
-            modeLabel("act") +
-            chalk.gray("  · Tab switches  │");
+        const { line } = this.buildHeaderLine(mode);
 
         // Do not rely on ANSI cursor-save slots: Windows terminals may share
         // them. Address the known header row relative to the input instead.
         const rowsToHeader = this.headerToPromptRows + composerContentRows;
         process.stdout.write(
-            `\x1b[${rowsToHeader}A\r\x1b[2K${headerLine}\x1b[${rowsToHeader}B\r`,
+            `\x1b[${rowsToHeader}A\r\x1b[2K${line}\x1b[${rowsToHeader}B\r`,
         );
     }
 
@@ -250,32 +249,37 @@ export class AgentUI {
 
         // The wordmark gets its own frame so the heavier glyphs read clearly
         // at a glance while retaining the existing yellow-to-gray gradient.
-        console.log(this.theme(`╭${logoBorder}╮`));
+        console.log("");
         for (const line of logoLines) {
-            console.log(this.theme(`│  ${line.padEnd(logoWidth)}  │`));
+            console.log("  " + this.theme(line.padEnd(logoWidth)));
         }
-        const badge = "C O S M O S";
-        const badgePadLeft = Math.max(0, Math.floor((logoWidth - badge.length) / 2));
-        const badgePadRight = Math.max(0, logoWidth - badge.length - badgePadLeft);
-        console.log(
-            this.theme("│  ") +
-                " ".repeat(badgePadLeft) +
-                chalk.bold.cyan(badge) +
-                " ".repeat(badgePadRight) +
-                this.theme("  │"),
-        );
-        console.log(this.theme(`╰${logoBorder}╯`));
+        const badge = "✦  C O S M O S  ✦";
+        const badgePad = " ".repeat(Math.max(0, Math.floor((logoWidth - badge.length) / 2)));
+        console.log("  " + badgePad + this.cosmosBadgeTheme(badge));
+        console.log("");
         this.displayHeader(mode);
         console.log(
-            chalk.gray("  ") +
-                chalk.cyan(this.formatActiveSettings()),
+            chalk.hex("#475569")("  ◆ ") +
+                chalk.hex("#38BDF8")(this.formatActiveSettings()),
         );
         console.log(
-            chalk.gray("  Commands: /model · /provider · /reasoning · /diff · /undo · /help"),
+            chalk.hex("#64748B")("  Commands: ") +
+                chalk.hex("#A78BFA")("/model") +
+                chalk.hex("#475569")(" · ") +
+                chalk.hex("#A78BFA")("/provider") +
+                chalk.hex("#475569")(" · ") +
+                chalk.hex("#A78BFA")("/reasoning") +
+                chalk.hex("#475569")(" · ") +
+                chalk.hex("#94A3B8")("/diff · /undo · /help"),
         );
 
         console.log("");
-        console.log(chalk.bold.yellow("  ❯ ") + chalk.gray("Yo, it's me... ") + chalk.bold.white("REXA COSMOS") + chalk.gray(". What's the plan?"));
+        console.log(
+            chalk.hex("#E879F9").bold("  ❯ ") +
+                chalk.hex("#94A3B8")("Yo, it's me... ") +
+                this.accentTheme("REXA COSMOS") +
+                chalk.hex("#94A3B8")(". What's the plan?"),
+        );
         console.log("");
     }
 
@@ -319,17 +323,27 @@ export class AgentUI {
                 const innerWidth = Math.max(32, terminalWidth - 4);
                 const textWidth = Math.max(1, innerWidth - 3);
                 const contentLines = this.splitIntoDisplayLines(value, textWidth);
-                const statusHintRaw = ` [${mode.toUpperCase()}] · ${providerDisplayName(this.activeSettings.provider)} · ${this.activeSettings.model} · ${this.activeSettings.reasoning} `;
+                const borderColor = mode === "act"
+                    ? chalk.hex("#6366F1")
+                    : chalk.hex("#FBBF24");
+                const modeBadge = mode === "act"
+                    ? chalk.hex("#34D399").bold("[ACT]")
+                    : chalk.hex("#FBBF24").bold("[PLAN]");
+                const statusInfo = ` ${providerDisplayName(this.activeSettings.provider)} · ${this.activeSettings.model} · ${this.activeSettings.reasoning} `;
+                const statusHintRaw = ` [${mode.toUpperCase()}] ·${statusInfo}`;
                 const statusHint = this.truncateToWidth(statusHintRaw, Math.max(0, innerWidth - 4));
                 const availableTop = Math.max(0, innerWidth - statusHint.length);
                 const leftTop = Math.floor(availableTop / 2);
                 const rightTop = availableTop - leftTop;
+                const styledTopHint = statusHint === statusHintRaw
+                    ? " " + modeBadge + chalk.hex("#475569")(" ·") + chalk.hex("#38BDF8")(statusInfo)
+                    : chalk.hex("#38BDF8")(statusHint);
                 const top =
-                    chalk.cyan("╭") +
-                    chalk.cyan("─".repeat(leftTop)) +
-                    chalk.bold.white(statusHint) +
-                    chalk.cyan("─".repeat(rightTop)) +
-                    chalk.cyan("╮");
+                    borderColor("╭") +
+                    borderColor("─".repeat(leftTop)) +
+                    styledTopHint +
+                    borderColor("─".repeat(rightTop)) +
+                    borderColor("╮");
                 const bottomHintRaw = innerWidth >= 56
                     ? " Tab mode · /model · /reasoning · Enter send "
                     : " Enter send ";
@@ -338,17 +352,17 @@ export class AgentUI {
                 const leftBottom = Math.floor(availableBottom / 2);
                 const rightBottom = availableBottom - leftBottom;
                 const bottom =
-                    chalk.cyan("╰") +
-                    chalk.cyan("─".repeat(leftBottom)) +
-                    chalk.gray(bottomHint) +
-                    chalk.cyan("─".repeat(rightBottom)) +
-                    chalk.cyan("╯");
+                    borderColor("╰") +
+                    borderColor("─".repeat(leftBottom)) +
+                    chalk.hex("#64748B")(bottomHint) +
+                    borderColor("─".repeat(rightBottom)) +
+                    borderColor("╯");
                 const rows = contentLines.map((line, index) => {
                     const prefix = index === 0
-                        ? chalk.cyan.bold(" ❯ ")
-                        : chalk.gray("   ");
+                        ? chalk.hex("#E879F9").bold(" ❯ ")
+                        : chalk.hex("#64748B")("   ");
                     const padding = " ".repeat(Math.max(0, textWidth - this.visibleLength(line)));
-                    return chalk.gray("│") + prefix + line + padding + chalk.gray("│");
+                    return borderColor("│") + prefix + line + padding + borderColor("│");
                 });
 
                 return { top, rows, bottom, contentRows: contentLines.length, currentLine: contentLines.at(-1) || "" };
@@ -389,6 +403,8 @@ export class AgentUI {
             const onKeypress = (character: string, key: readline.Key) => {
                 if (key.ctrl && key.name === "c") {
                     cleanup();
+                    // Move cursor below the composer bottom border so exit text never overwrites it.
+                    stdout.write("\x1b[1B\r\n");
                     reject(new Error("Prompt cancelled."));
                     return;
                 }
@@ -507,9 +523,9 @@ export class AgentUI {
         console.log("");
 
         const now = new Date();
-        const time = chalk.gray(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
-        const modelTag = chalk.cyan(this.formatResponseModelTag());
-        console.log("  " + this.accentTheme("rexa") + chalk.gray(" · ") + modelTag + chalk.gray(" · ") + time);
+        const time = chalk.hex("#64748B")(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
+        const modelTag = chalk.hex("#38BDF8")(this.formatResponseModelTag());
+        console.log("  " + this.accentTheme("◆ rexa") + chalk.hex("#475569")(" · ") + modelTag + chalk.hex("#475569")(" · ") + time);
         console.log("");
 
         // Render markdown first, then wrap each output line
