@@ -710,80 +710,64 @@ Environment variables take precedence over credentials stored in the local vault
 
 ---
 
-### Provider configuration groundwork
+### Provider configuration & in-chat controls
 
-Cosmos Phase 2 adds secure credentials and saved defaults for Gemini, OpenAI, and Anthropic. Provider keys use the OS vault or encrypted-file storage; ordinary model/reasoning preferences are stored separately as fields in `~/.rexa/config.json`. Existing credentials and optional API setup choices are preserved.
+REXA COSMOS · v3 supports **Google Gemini**, **OpenAI**, and **Anthropic (Claude)** end-to-end across planning, coding, research, debugging, supervision, guardrails, and context compaction. Provider API keys use environment variables, the OS vault (`keytar`), or encrypted-file storage; ordinary model/reasoning preferences are stored separately in `~/.rexa/config.json`.
 
 ```bash
 # Masked credential entry; claude is also accepted for anthropic
+rexa config set-provider-key gemini
 rexa config set-provider-key openai
 rexa config set-provider-key anthropic
 
-# Save a validated selection, prompting only for that provider's missing key
-rexa config set-provider openai --model gpt-5 --reasoning high
-rexa config set-provider claude
+# Save a validated default selection, prompting only for that provider's missing key
+rexa config set-provider openai --model gpt-6.2-sol --reasoning high
+rexa config set-provider claude --model claude-sonnet-5-5 --reasoning max
 
 # Show preferences without credentials
 rexa config show-provider
 
-# Return to the currently supported runtime configuration
-rexa config set-provider gemini --reasoning default
+# Override provider, model, or reasoning for a single CLI launch
+rexa --provider openai --model gpt-6.2-sol --reasoning high
+rexa --provider claude --model claude-opus-5-5
 ```
 
-These commands configure future runtime support; they do not add working OpenAI or Claude adapters. Startup rejects an unavailable saved provider or unsupported Gemini override before login/key prompts, instead of silently using different settings. Existing `rexa config set-key` remains the Gemini credential command. Noninteractive configuration uses environment keys and fails with instructions if one is missing; masked input requires an interactive terminal.
+Inside an interactive session:
+- `/model` — opens a grouped model picker across **Gemini**, **OpenAI**, and **Anthropic** (showing `(configured)` / `(not configured)` status), automatically switches providers (prompting for a missing key if needed), and then opens the model's supported-reasoning submenu. Direct `/model <model-id>` switches in one step.
+- `/provider` — switches between Gemini, OpenAI, and Anthropic (`claude`), restoring each provider's last remembered model and effort.
+- `/reasoning` — adjusts reasoning effort for the active model directly (`/reasoning <level>` or `/reasoning default`), or explains fixed-thinking models.
 
-Each provider remembers its last model/effort. Invalid settings are rejected before credential changes, cancelled/empty prompts do not change preferences, and failed saves retain the previous selection. Credentials are stored independently: if a new key saves successfully but the subsequent preference save fails, the key remains stored while the previous selection stays active. Setup validates storage and supported settings, not live API authentication.
-
-| Configuration command | Current behavior |
-| --- | --- |
-| `rexa config set-provider-key <provider>` | Ask for a masked key and store it. Accepts `gemini`, `openai`, `anthropic`, or the `claude` alias; requires interactive input/output. |
-| `rexa config set-provider <provider> [--model <id>] [--reasoning <level>]` | Validate and save global defaults, using that provider's remembered settings or its first catalog entry. Request only its missing key when interactive. |
-| `rexa config show-provider` | Print saved active/remembered preferences without credentials. It does not query an API or confirm access. |
-| `rexa config set-key [key]` | Existing Gemini key command; changing the key does not change the selected provider. |
-
-These are shell commands, entered outside the chat. `/provider`, `/model`, and `/reasoning` are still planned chat commands. If `show-provider` has no `active` entry, normal startup uses the existing Gemini path. When changing models, an unsupported remembered effort resets to `default`; an explicitly unsupported `--reasoning` value is rejected.
-
-Provider keys are resolved from environment variables first, then the OS vault, then the encrypted file. Gemini accepts `GEMINI_API_KEY` before `GOOGLE_GEMINI_API_KEY`; the other providers use `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Successfully loaded or entered LLM keys are registered for exact redaction in the running process, including keys loaded from storage without environment export. This extends existing pattern-based redaction; it does not claim detection of every unknown secret.
+Active verified model catalogs (reviewed 2026-12-06; deprecated/retired models excluded):
+- **Gemini:** `gemini-3.8-flash` (default), `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`
+- **OpenAI:** `gpt-6.2-sol` (default), `gpt-6.1-terra`, `gpt-6-luna`
+- **Anthropic:** `claude-sonnet-5-5` (default), `claude-opus-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, `claude-sonnet-4-6`
 
 ## LLM provider integration
 
-REXA integrates with the Gemini LLM model through `GeminiProvider.ts`.
+REXA COSMOS · v3 routes all model-backed components (`Agent`, `ResearchAgent`, `DebuggingAgent`, `Supervisor`, `InputGuardrails`, `OutputGuardrails`, reflection, and compaction) through a single `LLMProvider` interface managed by `ProviderManager` (with an immutable provider/model/reasoning snapshot locked for the duration of each task):
 
-The active adapter in `src/providers/gemini/` currently uses `gemini-3.8-flash`. This is not a guarantee that a user's API account can access it. Thinking configuration types and a separate streaming helper exist, but the active CLI has no model or reasoning selection menu. Supervision and guardrails still create Google clients directly.
-
-Cosmos Phase 1 introduces provider-independent messages: tool calls have unique IDs and results refer to those IDs. The main, research, and debugging agents use that shared format. Gemini-specific conversion and signed continuation parts stay in `gemini/GeminiProtocol.ts`. Old saved Gemini conversations are converted in memory on load; original transcript records remain intact.
-
-`ProviderSettings.ts` and `ModelCatalog.ts` validate provider/model/reasoning combinations. The initial verified catalog contains Gemini 3.8 Flash, GPT-5, and Claude Sonnet 4.6, with official sources and review dates. OpenAI and Claude entries are capability definitions, not working adapters or a recommendation of the newest model. Discovery uses an injected function, a bounded in-memory cache, cancellation, and catalog fallback; actual provider model-list calls and menus are future work.
-
-- **Structured function calling**: Automatically converts Zod schema definitions into JSON schema declarations.
-- **Token streaming support**: The provider supports token callbacks. The coding agent buffers response text until output validation before rendering it.
-- **Plan reflection**: Invokes an isolated reflection pass prior to tool execution to evaluate whether candidate function calls align with user constraints.
-- **Error classification**: Captures provider errors (including HTTP 429 quota exhaustion, HTTP 503 service unavailability, and context length limits) and converts them into structured user guidance.
+- **Gemini (`src/providers/gemini/GeminiProvider.ts`)**: Configurable model and `ThinkingLevel` mapping, structured JSON output, bounded transient retries, and authenticated model discovery.
+- **OpenAI (`src/providers/openai/OpenAIProvider.ts`)**: Responses API streaming, fragmented tool-call argument assembly, native continuation preservation, reasoning effort, structured JSON output, bounded transient retries, and model discovery.
+- **Anthropic (`src/providers/claude/AnthropicProvider.ts`)**: Messages API streaming, fragmented `tool_use` argument assembly, `thinking`/`signature` continuation preservation, alternating tool-result merging, `output_config.effort`, structured JSON output, bounded transient retries, and model discovery.
+- **Cross-provider session handoff (`src/sessions/SessionRecovery.ts`)**: Switching providers or models mid-session recovers any interrupted tool turns and strips incompatible provider-native metadata while preserving readable history and complete tool-call/result pairs.
 
 ---
 
-## Current release and Cosmos roadmap
+## Current release and Cosmos status
 
-The current package is `rexa-agent` version `2.1.0`. The CLI's `--version` and terminal banner still hardcode `2.0.0`; these displays are not yet aligned. REXA Cosmos is the planned release name, not evidence that a new package version has shipped.
+The current package is `rexa-agent` version **`3.0.0`** (**REXA COSMOS · v3** — *Multi-Model Autonomous Engine*). Package version, CLI `--version`, and the terminal banner all read from `package.json`.
 
 | Capability | Current state |
 | --- | --- |
-| Repository discovery, planning, safe edits, checkpoints, sessions, and Docker processes | Implemented in the source; behavior remains subject to the documented limits and available checks. |
-| Debugging agent and three-file verification workflow | Implemented, including test preparation, bounded repair, retesting, and recorded reports. |
-| Optional Tavily and Bright Data setup | Implemented with explicit uppercase Y/N decisions. |
-| Gemini coding provider | Implemented with a hardcoded model. |
-| Shared messages, tool-call IDs, legacy transcript conversion, and model-capability validation | Implemented in Cosmos Phase 1. |
-| Secure OpenAI/Anthropic credentials and saved defaults | Implemented in Cosmos Phase 2, including provider-aware config commands and exact-value credential redaction. |
-| Local evaluation records, retention, baselines, and compatible-run comparisons | Implemented under `src/evaluation/`; observes normal CLI tasks and existing verification evidence. |
-| Basic evaluation measurements | Duration and observed activity/deltas exist; complete usage accounting, reviewed quality measures, and repeated live performance studies remain pending. |
-| Chronological evidence export and general noninteractive task execution | Planned; compact evaluation history does not provide either capability. |
-| OpenAI and Anthropic/Claude providers | Planned; adapters and dependencies are not present. |
-| `/provider`, `/model`, and `/reasoning` | Planned; not current commands. `/model` is intended to offer a reasoning submenu. |
-| Per-session provider/model/effort and safe cross-provider session switching | Planned; current session records do not contain that selection. Global/per-provider preferences are already stored. |
-
-Next in the original provider roadmap is Phase 3: implement OpenAI and Anthropic adapters and map validated model/reasoning settings into Gemini requests. Later phases connect the full task pipeline, add chat controls, and persist selections in sessions. In the evaluation/preparation work, compact history/comparison is implemented and chronological evidence export is next. Credential storage and global preference configuration are already available. See [Developing Rexa](./DEVELOPMENT.md#current-provider-boundary-and-planned-cosmos-work).
-
-This README describes the inspected source, including current uncommitted evaluation-history changes. It does not establish that those changes are merged into `main` or published on npm. The existing package/version displays and missing runtime adapters remain as described above.
+| Repository discovery, planning, safe edits, checkpoints, sessions, and Docker processes | Implemented in source. |
+| Debugging agent and three-file verification workflow | Implemented (`VerificationWorkflow.ts`, `VerificationRunner.ts`, `VerificationResults.ts`, `DebuggingAgent.ts`). |
+| Shared messages, tool-call IDs, legacy Gemini transcript conversion, and active model catalogs | Implemented (Cosmos Phase 1 + Dec 2026 active model refresh). |
+| Secure Gemini, OpenAI, and Anthropic credentials & saved defaults | Implemented (Cosmos Phase 2), with exact-value credential redaction. |
+| Gemini, OpenAI (Responses API), and Anthropic (Messages API) runtime adapters | Implemented and contract-tested (Cosmos Phase 3). Live API smoke checks require user credentials. |
+| Whole-application routing (`ProviderFactory`, `ProviderManager`, `Supervisor`, guardrails, provider-aware UI/errors) | Implemented (Cosmos Phase 4); OpenAI-only and Anthropic-only runs make zero Google API calls. |
+| `/provider`, grouped `/model` (+ reasoning submenu), `/reasoning`, `--provider`/`--model`/`--reasoning` flags, REXA COSMOS · v3 UI | Implemented (Cosmos Phase 5 & Phase 7). |
+| Per-session selection metadata, resume precedence, `/new` inheritance, and cross-provider history handoff | Implemented (Cosmos Phase 6). |
+| Local evaluation history/comparison & chronological redacted evidence export (`/evaluations`, `/evaluation-export`) | Implemented under `src/evaluation/`. |
 
 ---
 
