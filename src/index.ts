@@ -326,7 +326,8 @@ async function main() {
             undefined,
             apiKey,
         );
-        agent.enableSessions(new SessionStore());
+        const sessionStore = new SessionStore();
+        agent.enableSessions(sessionStore);
         agent.enableVerification(editor.ws);
         let initialMode: "plan" | "act" = "act";
         if (options.continue || options.resume)
@@ -348,7 +349,7 @@ async function main() {
                 editor.checkpoints,
                 undefined,
                 undefined,
-                new EvaluationCommands(evaluations),
+                new EvaluationCommands(evaluations, sessionStore),
             ),
             initialMode,
         );
