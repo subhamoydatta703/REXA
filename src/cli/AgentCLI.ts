@@ -52,9 +52,9 @@ export class CLI {
                     const result = await this.commands?.handle(userInput);
                     if (result) {
                         mode = result.mode ?? mode;
-                        AgentUI.renderResponse(result.text);
+                        AgentUI.renderSystemNotice(result.text);
                     } else {
-                        AgentUI.renderResponse(
+                        AgentUI.renderSystemNotice(
                             "Local commands are unavailable.",
                         );
                     }

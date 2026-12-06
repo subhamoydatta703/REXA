@@ -242,7 +242,7 @@ export class ProviderCommands {
             }
             try {
                 targetProvider = await this.choose(
-                    "Choose LLM provider",
+                    "Provider",
                     choices,
                 );
             } catch {
@@ -358,7 +358,7 @@ export class ProviderCommands {
         let selectedModel: ModelDefinition;
         try {
             const selectedKey = await this.choose(
-                "Choose model (grouped by provider)",
+                "Model",
                 groupedChoices,
             );
             const match = allModels.find(
@@ -396,7 +396,7 @@ export class ProviderCommands {
                     : "default";
             try {
                 selectedReasoning = await this.choose(
-                    `Choose reasoning effort for ${selectedModel.id}`,
+                    `Reasoning (${selectedModel.id})`,
                     buildReasoningChoices(selectedModel, currentEffort),
                 );
             } catch {
@@ -456,7 +456,7 @@ export class ProviderCommands {
             }
             try {
                 targetReasoning = await this.choose(
-                    `Choose reasoning effort for ${model.id}`,
+                    `Reasoning (${model.id})`,
                     buildReasoningChoices(model, current.reasoning),
                 );
             } catch {

@@ -294,9 +294,8 @@ export class AgentUI {
 
             const composer = () => {
                 const terminalWidth = stdout.columns || 100;
-                // No leading indent: this outer edge intentionally aligns with
-                // the logo frame and the status strip above it.
-                const innerWidth = Math.max(32, terminalWidth - 4);
+                const indent = "  ";
+                const innerWidth = Math.max(32, terminalWidth - 6);
                 const textWidth = Math.max(1, innerWidth - 3);
                 const contentLines = this.splitIntoDisplayLines(value, textWidth);
                 const borderColor = mode === "act"
@@ -313,17 +312,18 @@ export class AgentUI {
                     : this.muted(labelText);
                 const rightFill = Math.max(0, innerWidth - 2 - labelText.length);
                 const top =
+                    indent +
                     borderColor("╭──") +
                     styledLabel +
                     borderColor("─".repeat(rightFill)) +
                     borderColor("╮");
-                const bottom = borderColor(`╰${"─".repeat(innerWidth)}╯`);
+                const bottom = indent + borderColor(`╰${"─".repeat(innerWidth)}╯`);
                 const rows = contentLines.map((line, index) => {
                     const prefix = index === 0
                         ? this.cosmosAccent(" ❯ ")
                         : "   ";
                     const padding = " ".repeat(Math.max(0, textWidth - this.visibleLength(line)));
-                    return borderColor("│") + prefix + line + padding + borderColor("│");
+                    return indent + borderColor("│") + prefix + line + padding + borderColor("│");
                 });
 
                 return { top, rows, bottom, contentRows: contentLines.length, currentLine: contentLines.at(-1) || "" };
@@ -351,7 +351,7 @@ export class AgentUI {
                 // Return from the lower border to the final editable row and
                 // put the cursor immediately after the user's final character.
                 stdout.write("\x1b[1A\r");
-                const cursorColumn = 4 + this.visibleLength(view.currentLine);
+                const cursorColumn = 6 + this.visibleLength(view.currentLine);
                 stdout.write(`\x1b[${cursorColumn}C`);
                 previousContentRows = view.contentRows;
             };
@@ -499,6 +499,17 @@ export class AgentUI {
             }
         }
 
+        console.log("");
+    }
+
+    /** Render local slash-command output without an AI model response header. */
+    static renderSystemNotice(text: string): void {
+        const cleaned = text?.trim();
+        if (!cleaned) return;
+        console.log("");
+        for (const line of cleaned.split("\n")) {
+            console.log("  " + this.muted(line));
+        }
         console.log("");
     }
 
