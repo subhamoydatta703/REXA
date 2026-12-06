@@ -28,9 +28,13 @@ export type ProviderSettings = z.infer<typeof providerSettingsSchema>;
 
 export function parseProviderId(value: string): ProviderId {
     const normalized = value.trim().toLowerCase();
-    return providerIdSchema.parse(
-        normalized === "claude" ? "anthropic" : normalized,
-    );
+    const mapped =
+        normalized === "claude"
+            ? "anthropic"
+            : normalized === "google"
+              ? "gemini"
+              : normalized;
+    return providerIdSchema.parse(mapped);
 }
 
 export const providerPreferencesSchema = z

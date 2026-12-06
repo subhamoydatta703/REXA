@@ -1198,7 +1198,7 @@ test("Phase 4 ProviderFactory and ProviderManager lock task snapshots and valida
             model: DEFAULT_GEMINI_MODEL,
             reasoning: "default",
         }),
-    ).rejects.toThrow("No API key configured for Gemini");
+    ).rejects.toThrow("No API key configured for Google");
     expect(manager.getSettings().provider).toBe("openai");
 
     await manager.select({
@@ -1427,7 +1427,7 @@ test("Phase 5 ProviderCommands handles interactive and direct /provider, /model 
         reasoning: "max",
     });
     const modelMenuText = JSON.stringify(seenMenus[0]);
-    expect(modelMenuText).toContain("Gemini (configured)");
+    expect(modelMenuText).toContain("Google (configured)");
     expect(modelMenuText).toContain("OpenAI (configured)");
     expect(modelMenuText).toContain("Anthropic (configured)");
 
