@@ -181,7 +181,7 @@ export class AgentUI {
         // them. Address the known header row relative to the input instead.
         const rowsToHeader = this.headerToPromptRows + composerContentRows;
         process.stdout.write(
-            `\x1b[${rowsToHeader}A\r\x1b[2K${line}\x1b[${rowsToHeader}B\r`,
+            `\x1b[?2026h\x1b[?25l\x1b[${rowsToHeader}A\r\x1b[2K${line}\x1b[${rowsToHeader}B\r\x1b[?25h\x1b[?2026l`,
         );
     }
 
@@ -332,27 +332,51 @@ export class AgentUI {
             const erasePreviousComposer = () => {
                 if (previousContentRows === 0) return;
 
-                // The cursor rests on the last content row. Move to the top,
-                // erase the old box, then return to its top-left corner.
-                stdout.write(`\x1b[${previousContentRows}A\r`);
+                // Build one atomic sequence so the box clears in a single frame.
                 const totalRows = previousContentRows + 2;
+                let seq = "\x1b[?2026h\x1b[?25l";
+                seq += `\x1b[${previousContentRows}A\r`;
                 for (let index = 0; index < totalRows; index++) {
-                    stdout.write("\x1b[2K");
-                    if (index < totalRows - 1) stdout.write("\x1b[1B\r");
+                    seq += "\x1b[2K";
+                    if (index < totalRows - 1) seq += "\x1b[1B\r";
                 }
-                stdout.write(`\x1b[${totalRows - 1}A\r`);
+                seq += `\x1b[${totalRows - 1}A\r`;
+                seq += "\x1b[?25h\x1b[?2026l";
+                stdout.write(seq);
             };
 
             const render = () => {
                 const view = composer();
-                erasePreviousComposer();
-                stdout.write(`${view.top}\n${view.rows.join("\n")}\n${view.bottom}`);
+                const lines = [view.top, ...view.rows, view.bottom];
+                const prevTotalRows = previousContentRows > 0 ? previousContentRows + 2 : 0;
+
+                // Single synchronized write with cursor hidden prevents visible blank frames.
+                let frame = "\x1b[?2026h\x1b[?25l";
+                if (previousContentRows > 0) {
+                    frame += `\x1b[${previousContentRows}A\r`;
+                }
+                for (let index = 0; index < lines.length; index++) {
+                    frame += `\x1b[2K${lines[index]}`;
+                    if (index < lines.length - 1) {
+                        frame += "\n";
+                    }
+                }
+                // Clear any extra trailing rows left behind when multi-line input shrinks.
+                const extraRows = prevTotalRows - lines.length;
+                if (extraRows > 0) {
+                    for (let index = 0; index < extraRows; index++) {
+                        frame += "\n\x1b[2K";
+                    }
+                    frame += `\x1b[${extraRows}A\r`;
+                }
 
                 // Return from the lower border to the final editable row and
                 // put the cursor immediately after the user's final character.
-                stdout.write("\x1b[1A\r");
                 const cursorColumn = 6 + this.visibleLength(view.currentLine);
-                stdout.write(`\x1b[${cursorColumn}C`);
+                frame += `\x1b[1A\r\x1b[${cursorColumn}C`;
+                frame += "\x1b[?25h\x1b[?2026l";
+
+                stdout.write(frame);
                 previousContentRows = view.contentRows;
             };
 
