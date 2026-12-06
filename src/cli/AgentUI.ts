@@ -381,64 +381,131 @@ export class AgentUI {
             };
 
             const cleanup = () => {
-                stdin.off("keypress", onKeypress);
-                if (!wasRaw) stdin.setRawMode(false);
-            };
-
-            const onKeypress = (character: string, key: readline.Key) => {
-                if (key.ctrl && key.name === "c") {
-                    cleanup();
-                    // Move cursor below the composer bottom border so exit text never overwrites it.
-                    stdout.write("\x1b[1B\r\n");
-                    reject(new Error("Prompt cancelled."));
-                    return;
-                }
-                if (key.name === "tab") {
-                    mode = mode === "plan" ? "act" : "plan";
-                    this.updateHeaderMode(mode, previousContentRows);
-                    render();
-                    return;
-                }
-                const insertsNewLine =
-                    (key.name === "return" || key.name === "enter") && key.shift ||
-                    key.ctrl && key.name === "j";
-                if (insertsNewLine) {
-                        value += "\n";
-                        render();
-                        return;
-                }
-                if (key.name === "return" || key.name === "enter") {
-                    cleanup();
-                    // Collapse the input box into a clean submitted prompt line so
-                    // only one active composer box appears at a time.
-                    erasePreviousComposer();
-                    if (value.trim()) {
-                        const submittedLines = value.split("\n");
-                        for (const [index, line] of submittedLines.entries()) {
-                            const prefix = index === 0
-                                ? this.cosmosAccent("  ❯ ")
-                                : "    ";
-                            stdout.write(`${prefix}${this.softWhite(line)}\n`);
-                        }
+                stdin.off("data", onData);
+                if (!wasRaw) {
+                    try {
+                        stdin.setRawMode(false);
+                    } catch {
+                        /* Ignore if TTY already closed. */
                     }
-                    resolve({ value, mode });
-                    return;
                 }
-                if (key.name === "backspace") {
-                    value = Array.from(value).slice(0, -1).join("");
-                    render();
-                    return;
+                stdin.pause();
+            };
+
+            const onData = (chunk: Buffer | string) => {
+                const raw = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+                if (!raw) return;
+
+                // Handle pasted multi-character input and individual keys cleanly.
+                let index = 0;
+                let changed = false;
+                while (index < raw.length) {
+                    const ch = raw[index]!;
+
+                    // Ctrl+C
+                    if (ch === "\x03") {
+                        cleanup();
+                        stdout.write("\x1b[1B\r\n");
+                        reject(new Error("Prompt cancelled."));
+                        return;
+                    }
+
+                    // Escape sequences (arrow keys, Shift+Enter CSI-u, bracketed paste, etc.)
+                    if (ch === "\x1b") {
+                        const rest = raw.slice(index);
+                        if (rest.startsWith("\x1b[13;2u")) {
+                            value += "\n";
+                            changed = true;
+                            index += 7;
+                            continue;
+                        }
+                        const csi = /^\x1b\[[0-?]*[ -/]*[@-~]/.exec(rest);
+                        if (csi) {
+                            index += csi[0].length;
+                            continue;
+                        }
+                        const ss3 = /^\x1bO./.exec(rest);
+                        if (ss3) {
+                            index += ss3[0].length;
+                            continue;
+                        }
+                        index += 1;
+                        continue;
+                    }
+
+                    // Tab switches PLAN / ACT
+                    if (ch === "\t") {
+                        mode = mode === "plan" ? "act" : "plan";
+                        this.updateHeaderMode(mode, previousContentRows);
+                        changed = true;
+                        index += 1;
+                        continue;
+                    }
+
+                    // Ctrl+J inserts newline
+                    if (ch === "\n") {
+                        value += "\n";
+                        changed = true;
+                        index += 1;
+                        continue;
+                    }
+
+                    // Enter submits
+                    if (ch === "\r") {
+                        cleanup();
+                        // Collapse the input box into a clean submitted prompt line so
+                        // only one active composer box appears at a time.
+                        erasePreviousComposer();
+                        if (value.trim()) {
+                            const submittedLines = value.split("\n");
+                            for (const [lineIndex, line] of submittedLines.entries()) {
+                                const prefix = lineIndex === 0
+                                    ? this.cosmosAccent("  ❯ ")
+                                    : "    ";
+                                stdout.write(`${prefix}${this.softWhite(line)}\n`);
+                            }
+                        }
+                        resolve({ value, mode });
+                        return;
+                    }
+
+                    // Backspace (DEL 0x7f or BS 0x08)
+                    if (ch === "\x7f" || ch === "\x08") {
+                        value = Array.from(value).slice(0, -1).join("");
+                        changed = true;
+                        index += 1;
+                        continue;
+                    }
+
+                    // Ignore other control characters
+                    if (ch.charCodeAt(0) < 0x20) {
+                        index += 1;
+                        continue;
+                    }
+
+                    // Printable character (preserve surrogate pairs)
+                    const codePoint = raw.codePointAt(index)!;
+                    const glyph = String.fromCodePoint(codePoint);
+                    value += glyph;
+                    changed = true;
+                    index += glyph.length;
                 }
-                if (!key.ctrl && !key.meta && character) {
-                    value += character;
+
+                if (changed) {
                     render();
                 }
             };
 
-            readline.emitKeypressEvents(stdin);
-            stdin.setRawMode(true);
+            // Reset raw mode explicitly so ConPTY on Windows always resumes input
+            // cleanly after @inquirer/prompts (select/password) or SIGINT (Ctrl+C).
+            try {
+                stdin.setRawMode(false);
+                stdin.setRawMode(true);
+            } catch {
+                /* Fallback if already in raw mode. */
+            }
             stdin.resume();
-            stdin.on("keypress", onKeypress);
+            stdin.on("data", onData);
             render();
         });
     }
