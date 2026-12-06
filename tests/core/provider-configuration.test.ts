@@ -47,7 +47,7 @@ test("OpenAI configuration prompts only for its key and validates settings befor
     );
     expect(result).toEqual({
         status: "saved",
-        settings: { provider: "openai", model: "gpt-5", reasoning: "high" },
+        settings: { provider: "openai", model: "gpt-6.2-sol", reasoning: "high" },
     });
     expect(state.getKey.mock.calls).toEqual([["openai"]]);
     expect(state.readKey.mock.calls).toEqual([["openai"]]);
@@ -68,7 +68,7 @@ test("switching back restores remembered model/effort and explicit overrides are
     const state = setupFixture({ key: "existing-key" });
     state.preferences.remembered.openai = {
         provider: "openai",
-        model: "gpt-5",
+        model: "gpt-6.2-sol",
         reasoning: "high",
     };
     const setup = new ProviderSetup(state.dependencies);
@@ -79,7 +79,7 @@ test("switching back restores remembered model/effort and explicit overrides are
     await setup.configure("openai", { reasoning: "default" });
     expect(state.saveSettings.mock.calls[1]?.[0].reasoning).toBe("default");
     await expect(
-        setup.configure("openai", { reasoning: "max" }),
+        setup.configure("openai", { reasoning: "minimal" }),
     ).rejects.toThrow("does not support");
     expect(state.saveSettings).toHaveBeenCalledTimes(2);
 });
@@ -100,7 +100,7 @@ test("a model switch resets an unsupported remembered effort but rejects an expl
     const state = setupFixture({ key: "existing-key" });
     state.preferences.remembered.openai = {
         provider: "openai",
-        model: "gpt-5",
+        model: "gpt-6.2-sol",
         reasoning: "high",
     };
     const seed = new ModelCatalog().list("openai")[0]!;
@@ -251,7 +251,7 @@ test("real encrypted config migrates existing fields, preserves selections, isol
         const { verificationReport } = await import(${JSON.stringify(moduleUrl("../../src/verification/VerificationResults.ts"))});
         const report = verificationReport({ source: "fixture", notices: ["stored-openai-fixture"], baseline: [], runs: [], changedFiles: [], repairRounds: 0, pendingProcesses: [], dirty: false });
         assert.equal(report.includes("stored-openai-fixture"), false);
-        const openai = { provider: "openai", model: "gpt-5", reasoning: "high" };
+        const openai = { provider: "openai", model: "gpt-6.2-sol", reasoning: "high" };
         const anthropic = { provider: "anthropic", model: "claude-sonnet-4-6", reasoning: "max" };
         await ConfigManager.setProviderSettings(openai);
         await ConfigManager.setProviderSettings(anthropic);
@@ -390,7 +390,7 @@ test("CLI saves and displays provider settings, preserves legacy commands, and r
         expect(shown.exit).toBe(0);
         expect(JSON.parse(shown.stdout).active).toEqual({
             provider: "openai",
-            model: "gpt-5",
+            model: "gpt-6.2-sol",
             reasoning: "high",
         });
         expect((await run(["config", "set-provider-key", "openai"])).exit).toBe(

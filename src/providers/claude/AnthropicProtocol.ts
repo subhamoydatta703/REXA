@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { messageSchema, type Message } from "../../agent/Message";
 import type { ToolCall } from "../../tools/ToolRegistry";
 
-export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5";
 
 export interface AnthropicMessageParam {
     role: "user" | "assistant";

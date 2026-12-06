@@ -3,7 +3,7 @@ import { messageSchema, type Message } from "../../agent/Message";
 import type { ToolCall } from "../../tools/ToolRegistry";
 import { parseToolArguments } from "../ProviderRuntime";
 
-export const DEFAULT_OPENAI_MODEL = "gpt-5";
+export const DEFAULT_OPENAI_MODEL = "gpt-6.2-sol";
 
 export type OpenAIInputItem = Record<string, unknown>;
 

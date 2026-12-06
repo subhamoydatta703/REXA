@@ -26,6 +26,10 @@ import { PermissionService, setPermissions } from "./tools/PermissionService";
 import { ConfigManager } from "./config/ConfigManager";
 import { runOptionalApiSetup } from "./cli/OptionalApiSetup";
 import { ProviderSetup } from "./cli/ProviderSetup";
+import {
+    ProviderCommands,
+    resolveStartupSelection,
+} from "./cli/ProviderCommands";
 import { parseProviderId } from "./providers/ProviderSettings";
 import { DEFAULT_GEMINI_MODEL } from "./providers/gemini/GeminiProtocol";
 import { ModelCatalog } from "./providers/ModelCatalog";
@@ -43,6 +47,7 @@ async function main() {
         .name("rexa")
         .description("REXA AI Agent CLI")
         .version("2.0.0")
+        .enablePositionalOptions()
         .option(
             "--continue",
             "Resume the latest saved conversation in this project",
@@ -50,6 +55,15 @@ async function main() {
         .option("--resume <id>", "Resume a saved conversation by ID")
         .option("-m, --max-steps <number>", "Max steps per task", "60")
         .option("-n, --name <string>", "Agent name", "REXA")
+        .option(
+            "--provider <provider>",
+            "Override active LLM provider for this run (gemini, openai, anthropic, claude)",
+        )
+        .option("--model <id>", "Override active model ID for this run")
+        .option(
+            "--reasoning <level>",
+            "Override reasoning effort for this run (or default)",
+        )
         .option(
             "-k, --set-key [string]",
             "Set or update Gemini API key (masked input if omitted)",
@@ -262,14 +276,15 @@ async function main() {
             process.exit(0);
         }
 
-        const savedSelection = (await ConfigManager.getProviderPreferences())
-            .active;
-        const activeSelection = new ModelCatalog().validateSettings(
-            savedSelection ?? {
-                provider: "gemini",
-                model: DEFAULT_GEMINI_MODEL,
-                reasoning: "default",
+        const savedPreferences = await ConfigManager.getProviderPreferences();
+        const activeSelection = resolveStartupSelection(
+            {
+                provider: options.provider,
+                model: options.model,
+                reasoning: options.reasoning,
             },
+            savedPreferences,
+            new ModelCatalog(),
         );
 
         await ConfigManager.ensureCliAuth();
@@ -297,7 +312,7 @@ async function main() {
                     ? selectedApiKey
                     : ConfigManager.getProviderApiKey(provider),
         });
-        AgentUI.setActiveProvider(activeSelection.provider);
+        AgentUI.setActiveSettings(activeSelection);
 
         // Initialize Agent
         const evaluations = new EvaluationTracker(
@@ -363,6 +378,22 @@ async function main() {
                 undefined,
                 undefined,
                 new EvaluationCommands(evaluations, sessionStore),
+                new ProviderCommands({
+                    providerManager,
+                    interactive: Boolean(
+                        process.stdin.isTTY && process.stdout.isTTY,
+                    ),
+                    getPreferences: () =>
+                        ConfigManager.getProviderPreferences(),
+                    getKey: (provider) =>
+                        ConfigManager.getProviderApiKey(provider),
+                    saveKey: (provider, key) =>
+                        ConfigManager.setProviderApiKey(provider, key),
+                    saveSettings: (settings) =>
+                        ConfigManager.setProviderSettings(settings),
+                    onSettingsChanged: (settings) =>
+                        AgentUI.setActiveSettings(settings),
+                }),
             ),
             initialMode,
         );
