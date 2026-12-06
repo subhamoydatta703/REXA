@@ -128,10 +128,12 @@ export class CLI {
         };
         const attachRawCancel = () => {
             if (!process.stdin.isTTY) return;
-            try {
-                process.stdin.setRawMode(true);
-            } catch {
-                /* Ignore if TTY cannot enter raw mode. */
+            if (!process.stdin.isRaw) {
+                try {
+                    process.stdin.setRawMode(true);
+                } catch {
+                    /* Ignore if TTY cannot enter raw mode. */
+                }
             }
             process.stdin.resume();
             process.stdin.on("data", onRawData);
@@ -139,12 +141,13 @@ export class CLI {
         const detachRawCancel = () => {
             if (!process.stdin.isTTY) return;
             process.stdin.off("data", onRawData);
-            try {
-                process.stdin.setRawMode(false);
-            } catch {
-                /* Ignore if TTY already closed. */
+            if (process.stdin.isRaw) {
+                try {
+                    process.stdin.setRawMode(false);
+                } catch {
+                    /* Ignore if TTY already closed. */
+                }
             }
-            process.stdin.pause();
         };
         attachRawCancel();
         setCancelKeyHooks({ pause: detachRawCancel, resume: attachRawCancel });

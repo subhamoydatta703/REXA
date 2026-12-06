@@ -382,14 +382,13 @@ export class AgentUI {
 
             const cleanup = () => {
                 stdin.off("data", onData);
-                if (!wasRaw) {
+                if (!wasRaw && stdin.isRaw) {
                     try {
                         stdin.setRawMode(false);
                     } catch {
                         /* Ignore if TTY already closed. */
                     }
                 }
-                stdin.pause();
             };
 
             const onData = (chunk: Buffer | string) => {
@@ -496,13 +495,12 @@ export class AgentUI {
                 }
             };
 
-            // Reset raw mode explicitly so ConPTY on Windows always resumes input
-            // cleanly after @inquirer/prompts (select/password) or SIGINT (Ctrl+C).
-            try {
-                stdin.setRawMode(false);
-                stdin.setRawMode(true);
-            } catch {
-                /* Fallback if already in raw mode. */
+            if (!stdin.isRaw) {
+                try {
+                    stdin.setRawMode(true);
+                } catch {
+                    /* Ignore if TTY cannot enter raw mode. */
+                }
             }
             stdin.resume();
             stdin.on("data", onData);
