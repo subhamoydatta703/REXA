@@ -15,6 +15,11 @@ import { z } from "zod";
 import { recoverInterruptedMessages } from "../../src/sessions/SessionRecovery";
 import { SessionStore } from "../../src/sessions/SessionStore";
 import { GeminiProvider } from "../../src/providers/gemini/GeminiProvider";
+import { OpenAIProvider } from "../../src/providers/openai/OpenAIProvider";
+import { openAIInputItems } from "../../src/providers/openai/OpenAIProtocol";
+import { AnthropicProvider } from "../../src/providers/claude/AnthropicProvider";
+import { anthropicMessages } from "../../src/providers/claude/AnthropicProtocol";
+import { ThinkingLevel } from "@google/genai";
 import {
     DEFAULT_GEMINI_MODEL,
     geminiContents,
@@ -476,4 +481,615 @@ test("discovery failure uses verified fallback and cancellation never becomes fa
         Array.from({ length: 501 }, (_, index) => `model-${index}`),
     );
     expect(oversized.source).toBe("catalog");
+});
+
+const readTool = {
+    name: "read_file",
+    effect: "read" as const,
+    description: "Read a file",
+    parameters: z.object({ path: z.string() }),
+    execute: async () => ({ content: "" }),
+};
+
+test("Phase 3 GeminiProvider applies validated reasoning, structured output, bounded retries, and model discovery", async () => {
+    const requests: unknown[] = [];
+    let attempts = 0;
+    const provider = new GeminiProvider(
+        "test-key",
+        {
+            models: {
+                generateContentStream: (async (request: unknown) => {
+                    requests.push(request);
+                    attempts++;
+                    if (attempts === 1) {
+                        const transient = Object.assign(
+                            new Error("Service unavailable"),
+                            { status: 503 },
+                        );
+                        throw transient;
+                    }
+                    return (async function* () {
+                        yield {
+                            text: '{"route":"CODE_ONLY"}',
+                            candidates: [
+                                {
+                                    content: {
+                                        parts: [{ text: '{"route":"CODE_ONLY"}' }],
+                                    },
+                                },
+                            ],
+                        };
+                    })();
+                }) as never,
+                list: async () => [
+                    { name: `models/${DEFAULT_GEMINI_MODEL}` },
+                    { name: "models/unknown-model" },
+                ],
+            },
+        },
+        {
+            model: DEFAULT_GEMINI_MODEL,
+            reasoning: "high",
+            retry: { baseDelayMs: 1, maxDelayMs: 5 },
+        },
+    );
+
+    const streamed: string[] = [];
+    const schema = {
+        type: "object",
+        properties: { route: { type: "string" } },
+    };
+    const response = await provider.generate(
+        [{ role: "user", content: "classify" }],
+        [],
+        "Be concise",
+        undefined,
+        {
+            onToken: (token) => streamed.push(token),
+            responseSchema: schema,
+        },
+    );
+    expect(attempts).toBe(2);
+    expect(response.error).toBeUndefined();
+    expect(response.text).toBe('{"route":"CODE_ONLY"}');
+    expect(streamed).toEqual(['{"route":"CODE_ONLY"}']);
+    const sent = requests[0] as {
+        model: string;
+        config: {
+            thinkingConfig?: { thinkingLevel?: ThinkingLevel };
+            responseMimeType?: string;
+            responseJsonSchema?: unknown;
+        };
+    };
+    expect(sent.model).toBe(DEFAULT_GEMINI_MODEL);
+    expect(sent.config.thinkingConfig?.thinkingLevel).toBe(ThinkingLevel.HIGH);
+    expect(sent.config.responseMimeType).toBe("application/json");
+    expect(sent.config.responseJsonSchema).toEqual(schema);
+
+    const catalog = new ModelCatalog();
+    const listed = await catalog.discover("gemini", (signal) =>
+        provider.listModels(signal),
+    );
+    expect(listed.source).toBe("discovery");
+    expect(listed.models.map((m) => m.id)).toEqual([DEFAULT_GEMINI_MODEL]);
+
+    // Invalid reasoning level rejected at construction
+    expect(
+        () =>
+            new GeminiProvider("test-key", undefined, {
+                model: DEFAULT_GEMINI_MODEL,
+                reasoning: "max",
+            }),
+    ).toThrow("reasoning");
+});
+
+test("Phase 3 OpenAIProvider streams text, assembles fragmented repeated tool calls, preserves native items, and discovers models", async () => {
+    const capturedRequests: Record<string, unknown>[] = [];
+    const provider = new OpenAIProvider(
+        "test-openai-key",
+        {
+            responses: {
+                create: async (body) => {
+                    capturedRequests.push(body);
+                    if (capturedRequests.length === 1) {
+                        return (async function* () {
+                            yield {
+                                type: "response.output_item.added",
+                                output_index: 0,
+                                item: {
+                                    id: "fc_1",
+                                    type: "function_call",
+                                    call_id: "call_a",
+                                    name: "read_file",
+                                    arguments: "",
+                                },
+                            };
+                            yield {
+                                type: "response.function_call_arguments.delta",
+                                item_id: "fc_1",
+                                delta: '{"path":',
+                            };
+                            yield {
+                                type: "response.function_call_arguments.delta",
+                                item_id: "fc_1",
+                                delta: '"a.ts"}',
+                            };
+                            yield {
+                                type: "response.function_call_arguments.done",
+                                item_id: "fc_1",
+                                arguments: '{"path":"a.ts"}',
+                            };
+                            yield {
+                                type: "response.output_item.added",
+                                output_index: 1,
+                                item: {
+                                    id: "fc_2",
+                                    type: "function_call",
+                                    call_id: "call_b",
+                                    name: "read_file",
+                                    arguments: "",
+                                },
+                            };
+                            yield {
+                                type: "response.function_call_arguments.delta",
+                                item_id: "fc_2",
+                                delta: '{"path":"b.ts"}',
+                            };
+                            yield {
+                                type: "response.function_call_arguments.done",
+                                item_id: "fc_2",
+                                arguments: '{"path":"b.ts"}',
+                            };
+                            yield {
+                                type: "response.completed",
+                                response: {
+                                    output: [
+                                        {
+                                            type: "reasoning",
+                                            id: "rs_1",
+                                            summary: [],
+                                        },
+                                        {
+                                            type: "function_call",
+                                            id: "fc_1",
+                                            call_id: "call_a",
+                                            name: "read_file",
+                                            arguments: '{"path":"a.ts"}',
+                                        },
+                                        {
+                                            type: "function_call",
+                                            id: "fc_2",
+                                            call_id: "call_b",
+                                            name: "read_file",
+                                            arguments: '{"path":"b.ts"}',
+                                        },
+                                    ],
+                                },
+                            };
+                        })();
+                    }
+                    return (async function* () {
+                        yield {
+                            type: "response.output_text.delta",
+                            delta: "Both files ",
+                        };
+                        yield {
+                            type: "response.output_text.delta",
+                            delta: "checked.",
+                        };
+                        yield {
+                            type: "response.completed",
+                            response: { output: [] },
+                        };
+                    })();
+                },
+            },
+            models: {
+                list: async () => ({
+                    data: [{ id: "gpt-5" }, { id: "unknown-openai-model" }],
+                }),
+            },
+        },
+        { model: "gpt-5", reasoning: "high" },
+    );
+
+    const first = await provider.generate(
+        [{ role: "user", content: "Read a.ts and b.ts" }],
+        [readTool],
+        "System prompt",
+    );
+    expect(first.error).toBeUndefined();
+    expect(first.toolcalls).toEqual([
+        { id: "call_a", name: "read_file", params: { path: "a.ts" } },
+        { id: "call_b", name: "read_file", params: { path: "b.ts" } },
+    ]);
+    expect(first.native?.provider).toBe("openai");
+    expect(first.native?.model).toBe("gpt-5");
+    expect(capturedRequests[0]?.reasoning).toEqual({ effort: "high" });
+    expect(capturedRequests[0]?.instructions).toBe("System prompt");
+
+    const tokens: string[] = [];
+    const second = await provider.generate(
+        [
+            { role: "user", content: "Read a.ts and b.ts" },
+            assistantMessage(first),
+            toolResultMessage(first.toolcalls![0]!, { content: "A" }),
+            toolResultMessage(first.toolcalls![1]!, { content: "B" }),
+        ],
+        [readTool],
+        "System prompt",
+        undefined,
+        { onToken: (token) => tokens.push(token) },
+    );
+    expect(second.text).toBe("Both files checked.");
+    expect(tokens).toEqual(["Both files ", "checked."]);
+
+    // Incompatible native metadata rejected
+    expect(() =>
+        openAIInputItems(
+            [
+                {
+                    role: "model",
+                    native: { provider: "gemini", model: DEFAULT_GEMINI_MODEL, data: [] },
+                },
+            ],
+            "gpt-5",
+        ),
+    ).toThrow("Incompatible");
+
+    const catalog = new ModelCatalog();
+    const listed = await catalog.discover("openai", (signal) =>
+        provider.listModels(signal),
+    );
+    expect(listed.models.map((m) => m.id)).toEqual(["gpt-5"]);
+});
+
+test("Phase 3 OpenAIProvider rejects malformed tool arguments, normalizes errors, retries transiently, and propagates cancellation", async () => {
+    const malformed = new OpenAIProvider("test-key", {
+        responses: {
+            create: async () =>
+                (async function* () {
+                    yield {
+                        type: "response.output_item.added",
+                        item: {
+                            id: "fc_bad",
+                            type: "function_call",
+                            call_id: "call_bad",
+                            name: "read_file",
+                            arguments: "",
+                        },
+                    };
+                    yield {
+                        type: "response.function_call_arguments.delta",
+                        item_id: "fc_bad",
+                        delta: "{broken-json",
+                    };
+                    yield {
+                        type: "response.function_call_arguments.done",
+                        item_id: "fc_bad",
+                    };
+                })(),
+        },
+    });
+    const badRes = await malformed.generate([{ role: "user", content: "hi" }]);
+    expect(badRes.error?.type).toBe("MALFORMED_RESPONSE");
+
+    let rateAttempts = 0;
+    const retried = new OpenAIProvider(
+        "test-key",
+        {
+            responses: {
+                create: async () => {
+                    rateAttempts++;
+                    if (rateAttempts === 1) {
+                        throw Object.assign(new Error("Rate limit"), {
+                            status: 429,
+                            headers: { "retry-after": "0" },
+                        });
+                    }
+                    return (async function* () {
+                        yield {
+                            type: "response.output_text.delta",
+                            delta: "recovered",
+                        };
+                    })();
+                },
+            },
+        },
+        { retry: { baseDelayMs: 1, maxDelayMs: 5 } },
+    );
+    const okRes = await retried.generate([{ role: "user", content: "hi" }]);
+    expect(rateAttempts).toBe(2);
+    expect(okRes.text).toBe("recovered");
+
+    const authFailed = new OpenAIProvider("test-key", {
+        responses: {
+            create: async () => {
+                throw Object.assign(new Error("Invalid API key"), {
+                    status: 401,
+                });
+            },
+        },
+    });
+    const authRes = await authFailed.generate([
+        { role: "user", content: "hi" },
+    ]);
+    expect(authRes.error?.type).toBe("AUTHENTICATION_ERROR");
+
+    const controller = new AbortController();
+    const slow = new OpenAIProvider(
+        "test-key",
+        {
+            responses: {
+                create: async () => {
+                    controller.abort(new Error("cancelled by user"));
+                    throw Object.assign(new Error("Transient 503"), {
+                        status: 503,
+                    });
+                },
+            },
+        },
+        { retry: { baseDelayMs: 1000 } },
+    );
+    await expect(
+        slow.generate(
+            [{ role: "user", content: "hi" }],
+            [],
+            undefined,
+            undefined,
+            { signal: controller.signal },
+        ),
+    ).rejects.toThrow("cancelled");
+});
+
+test("Phase 3 AnthropicProvider streams text, assembles fragmented tool_use blocks, preserves thinking signatures, and discovers models", async () => {
+    const capturedRequests: Record<string, unknown>[] = [];
+    const provider = new AnthropicProvider(
+        "test-anthropic-key",
+        {
+            messages: {
+                create: async (body) => {
+                    capturedRequests.push(body);
+                    if (capturedRequests.length === 1) {
+                        return (async function* () {
+                            yield {
+                                type: "content_block_start",
+                                index: 0,
+                                content_block: {
+                                    type: "thinking",
+                                    thinking: "",
+                                    signature: "",
+                                },
+                            };
+                            yield {
+                                type: "content_block_delta",
+                                index: 0,
+                                delta: {
+                                    type: "thinking_delta",
+                                    thinking: "Need both files.",
+                                },
+                            };
+                            yield {
+                                type: "content_block_delta",
+                                index: 0,
+                                delta: {
+                                    type: "signature_delta",
+                                    signature: "claude-sig-xyz",
+                                },
+                            };
+                            yield { type: "content_block_stop", index: 0 };
+                            yield {
+                                type: "content_block_start",
+                                index: 1,
+                                content_block: {
+                                    type: "tool_use",
+                                    id: "toolu_1",
+                                    name: "read_file",
+                                    input: {},
+                                },
+                            };
+                            yield {
+                                type: "content_block_delta",
+                                index: 1,
+                                delta: {
+                                    type: "input_json_delta",
+                                    partial_json: '{"path":"one',
+                                },
+                            };
+                            yield {
+                                type: "content_block_delta",
+                                index: 1,
+                                delta: {
+                                    type: "input_json_delta",
+                                    partial_json: '.ts"}',
+                                },
+                            };
+                            yield { type: "content_block_stop", index: 1 };
+                            yield {
+                                type: "content_block_start",
+                                index: 2,
+                                content_block: {
+                                    type: "tool_use",
+                                    id: "toolu_2",
+                                    name: "read_file",
+                                    input: {},
+                                },
+                            };
+                            yield {
+                                type: "content_block_delta",
+                                index: 2,
+                                delta: {
+                                    type: "input_json_delta",
+                                    partial_json: '{"path":"two.ts"}',
+                                },
+                            };
+                            yield { type: "content_block_stop", index: 2 };
+                        })();
+                    }
+                    return (async function* () {
+                        yield {
+                            type: "content_block_start",
+                            index: 0,
+                            content_block: { type: "text", text: "" },
+                        };
+                        yield {
+                            type: "content_block_delta",
+                            index: 0,
+                            delta: { type: "text_delta", text: "Done." },
+                        };
+                        yield { type: "content_block_stop", index: 0 };
+                    })();
+                },
+            },
+            models: {
+                list: async () => ({
+                    data: [
+                        { id: "claude-sonnet-4-6" },
+                        { id: "unknown-claude-model" },
+                    ],
+                }),
+            },
+        },
+        { model: "claude-sonnet-4-6", reasoning: "max" },
+    );
+
+    const first = await provider.generate(
+        [{ role: "user", content: "Read one.ts and two.ts" }],
+        [readTool],
+        "Be direct",
+    );
+    expect(first.error).toBeUndefined();
+    expect(first.toolcalls).toEqual([
+        { id: "toolu_1", name: "read_file", params: { path: "one.ts" } },
+        { id: "toolu_2", name: "read_file", params: { path: "two.ts" } },
+    ]);
+    expect(first.native?.provider).toBe("anthropic");
+    expect(first.native?.data[0]).toEqual({
+        type: "thinking",
+        thinking: "Need both files.",
+        signature: "claude-sig-xyz",
+    });
+    expect(capturedRequests[0]?.output_config).toEqual({ effort: "max" });
+
+    // Consecutive tool result turns merge into one alternating user turn
+    const tokens: string[] = [];
+    const second = await provider.generate(
+        [
+            { role: "user", content: "Read one.ts and two.ts" },
+            assistantMessage(first),
+            toolResultMessage(first.toolcalls![0]!, { content: "1" }),
+            toolResultMessage(first.toolcalls![1]!, { content: "2" }),
+        ],
+        [readTool],
+        "Be direct",
+        undefined,
+        { onToken: (token) => tokens.push(token) },
+    );
+    expect(second.text).toBe("Done.");
+    expect(tokens).toEqual(["Done."]);
+    const sentMessages = capturedRequests[1]?.messages as {
+        role: string;
+        content: unknown[];
+    }[];
+    expect(sentMessages.map((m) => m.role)).toEqual([
+        "user",
+        "assistant",
+        "user",
+    ]);
+    expect(sentMessages[2]?.content).toHaveLength(2);
+
+    // Incompatible native metadata rejected
+    expect(() =>
+        anthropicMessages(
+            [
+                {
+                    role: "model",
+                    native: { provider: "openai", model: "gpt-5", data: [] },
+                },
+            ],
+            "claude-sonnet-4-6",
+        ),
+    ).toThrow("Incompatible");
+
+    const catalog = new ModelCatalog();
+    const listed = await catalog.discover("anthropic", (signal) =>
+        provider.listModels(signal),
+    );
+    expect(listed.models.map((m) => m.id)).toEqual(["claude-sonnet-4-6"]);
+});
+
+test("Phase 3 AnthropicProvider rejects malformed JSON, retries transient 529, and propagates cancellation", async () => {
+    const malformed = new AnthropicProvider("test-key", {
+        messages: {
+            create: async () =>
+                (async function* () {
+                    yield {
+                        type: "content_block_start",
+                        index: 0,
+                        content_block: {
+                            type: "tool_use",
+                            id: "toolu_bad",
+                            name: "read_file",
+                        },
+                    };
+                    yield {
+                        type: "content_block_delta",
+                        index: 0,
+                        delta: {
+                            type: "input_json_delta",
+                            partial_json: "{invalid",
+                        },
+                    };
+                    yield { type: "content_block_stop", index: 0 };
+                })(),
+        },
+    });
+    const badRes = await malformed.generate([{ role: "user", content: "hi" }]);
+    expect(badRes.error?.type).toBe("MALFORMED_RESPONSE");
+
+    let overloadedAttempts = 0;
+    const retried = new AnthropicProvider(
+        "test-key",
+        {
+            messages: {
+                create: async () => {
+                    overloadedAttempts++;
+                    if (overloadedAttempts === 1) {
+                        throw Object.assign(new Error("Overloaded"), {
+                            status: 529,
+                        });
+                    }
+                    return (async function* () {
+                        yield {
+                            type: "content_block_start",
+                            index: 0,
+                            content_block: { type: "text", text: "" },
+                        };
+                        yield {
+                            type: "content_block_delta",
+                            index: 0,
+                            delta: { type: "text_delta", text: "ok" },
+                        };
+                        yield { type: "content_block_stop", index: 0 };
+                    })();
+                },
+            },
+        },
+        { retry: { baseDelayMs: 1, maxDelayMs: 5 } },
+    );
+    const okRes = await retried.generate([{ role: "user", content: "hi" }]);
+    expect(overloadedAttempts).toBe(2);
+    expect(okRes.text).toBe("ok");
+
+    const controller = new AbortController();
+    controller.abort(new Error("stop now"));
+    await expect(
+        retried.generate(
+            [{ role: "user", content: "hi" }],
+            [],
+            undefined,
+            undefined,
+            { signal: controller.signal },
+        ),
+    ).rejects.toThrow("stop now");
 });
