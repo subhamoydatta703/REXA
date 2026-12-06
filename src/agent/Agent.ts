@@ -201,15 +201,15 @@ export class Agent {
         maxSteps: number = 60,
         name: string = "REXA",
         sandbox: Pick<ExecutionManager, "stop"> = sandboxManager,
-        apiKey?: string,
+        guardProvider?: LLMProvider | string,
     ) {
         this.llm = llm;
         this.registry = registry;
         this.maxSteps = maxSteps;
         this.name = name;
         this.sandbox = sandbox;
-        this.inputGuardrails = new InputGuardrails(apiKey);
-        this.outputGuardrails = new OutputGuardrails(apiKey);
+        this.inputGuardrails = new InputGuardrails(guardProvider);
+        this.outputGuardrails = new OutputGuardrails(guardProvider);
     }
 
     private getSystemPrompt(mode: AgentMode = "act"): string {

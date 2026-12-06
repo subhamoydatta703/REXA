@@ -19,6 +19,15 @@ import { OpenAIProvider } from "../../src/providers/openai/OpenAIProvider";
 import { openAIInputItems } from "../../src/providers/openai/OpenAIProtocol";
 import { AnthropicProvider } from "../../src/providers/claude/AnthropicProvider";
 import { anthropicMessages } from "../../src/providers/claude/AnthropicProtocol";
+import { createProvider } from "../../src/providers/ProviderFactory";
+import { ProviderManager } from "../../src/providers/ProviderManager";
+import type { LLMProvider } from "../../src/providers/LLMProvider";
+import { Supervisor } from "../../src/orchestration/Supervisor";
+import { Orchestrator } from "../../src/orchestration/Orchestrator";
+import { InputGuardrails } from "../../src/guardrails/input/InputGuardrails";
+import { OutputGuardrails } from "../../src/guardrails/output/OutputGuardrails";
+import { ResearchAgent } from "../../src/agent/ResearchAgent";
+import { toAgentFriendlyError } from "../../src/utils/ErrorTranslator";
 import { ThinkingLevel } from "@google/genai";
 import {
     DEFAULT_GEMINI_MODEL,
@@ -1092,4 +1101,208 @@ test("Phase 3 AnthropicProvider rejects malformed JSON, retries transient 529, a
             { signal: controller.signal },
         ),
     ).rejects.toThrow("stop now");
+});
+
+test("Phase 4 ProviderFactory and ProviderManager lock task snapshots and validate switches", async () => {
+    expect(() =>
+        createProvider(
+            { provider: "openai", model: "gpt-5", reasoning: "high" },
+            "   ",
+        ),
+    ).toThrow("Missing API key");
+    expect(
+        createProvider(
+            { provider: "openai", model: "gpt-5", reasoning: "high" },
+            "test-openai",
+        ),
+    ).toBeInstanceOf(OpenAIProvider);
+    expect(
+        createProvider(
+            {
+                provider: "anthropic",
+                model: "claude-sonnet-4-6",
+                reasoning: "max",
+            },
+            "test-anthropic",
+        ),
+    ).toBeInstanceOf(AnthropicProvider);
+
+    const calls: string[] = [];
+    const manager = await ProviderManager.create(
+        { provider: "openai", model: "gpt-5", reasoning: "high" },
+        {
+            getApiKey: async (provider) =>
+                provider === "openai"
+                    ? "k-openai"
+                    : provider === "anthropic"
+                      ? "k-anthropic"
+                      : null,
+            createAdapter: (settings) => ({
+                generate: async () => {
+                    calls.push(`${settings.provider}:${settings.model}`);
+                    return { role: "assistant", text: "ok" };
+                },
+            }),
+        },
+    );
+
+    const facade = manager.getProvider();
+    await manager.runWithTaskSnapshot(async () => {
+        expect(manager.isTaskActive()).toBe(true);
+        await expect(
+            manager.select({
+                provider: "anthropic",
+                model: "claude-sonnet-4-6",
+                reasoning: "low",
+            }),
+        ).rejects.toThrow("while a task is running");
+        await facade.generate([{ role: "user", content: "first" }]);
+    });
+    expect(manager.isTaskActive()).toBe(false);
+
+    // Switching between tasks succeeds when key is available, and fails cleanly when missing
+    await expect(
+        manager.select({
+            provider: "gemini",
+            model: DEFAULT_GEMINI_MODEL,
+            reasoning: "default",
+        }),
+    ).rejects.toThrow("No API key configured for Gemini");
+    expect(manager.getSettings().provider).toBe("openai");
+
+    await manager.select({
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        reasoning: "low",
+    });
+    await facade.generate([{ role: "user", content: "second" }]);
+    expect(calls).toEqual(["openai:gpt-5", "anthropic:claude-sonnet-4-6"]);
+});
+
+test("Phase 4 OpenAI-only and Anthropic-only full orchestration runs without any Google API calls", async () => {
+    const prevGemini = process.env.GEMINI_API_KEY;
+    const prevGuard = process.env.GEMINI_GUARD_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_GUARD_API_KEY;
+
+    try {
+        for (const providerId of ["openai", "anthropic"] as const) {
+            const seenSchemas: unknown[] = [];
+            let step = 0;
+            const adapter: LLMProvider = {
+                generate: async (_messages, _tools, _system, _mem, callbacks) => {
+                    seenSchemas.push(callbacks?.responseSchema ?? null);
+                    step++;
+                    // 1: Orchestrator InputGuardrails
+                    if (step === 1) {
+                        return {
+                            role: "assistant",
+                            text: JSON.stringify({ isSafe: true }),
+                        };
+                    }
+                    // 2: Supervisor
+                    if (step === 2) {
+                        return {
+                            role: "assistant",
+                            text: JSON.stringify({
+                                route: "CODE_ONLY",
+                                reason: "Coding request",
+                            }),
+                        };
+                    }
+                    // 3: Agent InputGuardrails
+                    if (step === 3) {
+                        return {
+                            role: "assistant",
+                            text: JSON.stringify({ isSafe: true }),
+                        };
+                    }
+                    // 4: Agent main coding response
+                    if (step === 4) {
+                        return {
+                            role: "assistant",
+                            text: `Completed via ${providerId}`,
+                        };
+                    }
+                    // 5: Agent OutputGuardrails
+                    return {
+                        role: "assistant",
+                        text: JSON.stringify({ isSafe: true }),
+                    };
+                },
+            };
+
+            const registry = new ToolRegistry();
+            const agent = new Agent(adapter, registry, 10, "REXA", undefined, adapter);
+            const research = new ResearchAgent(
+                adapter,
+                registry,
+                10,
+                "ResearchAgent",
+                undefined,
+                adapter,
+            );
+            const orchestrator = new Orchestrator(
+                new Supervisor(adapter),
+                research,
+                agent,
+                new InputGuardrails(adapter),
+            );
+
+            const result = await orchestrator.run("Refactor helper function", "act");
+            expect(result.text).toBe(`Completed via ${providerId}`);
+            expect(step).toBe(5);
+            // Guardrails & Supervisor requested structured JSON schemas
+            expect(seenSchemas[0]).not.toBeNull();
+            expect(seenSchemas[1]).not.toBeNull();
+            expect(seenSchemas[2]).not.toBeNull();
+            expect(seenSchemas[4]).not.toBeNull();
+        }
+    } finally {
+        if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+        if (prevGuard !== undefined) process.env.GEMINI_GUARD_API_KEY = prevGuard;
+    }
+});
+
+test("Phase 4 guardrails and ErrorTranslator preserve safety checks and provider-aware error copy", async () => {
+    const failingAdapter: LLMProvider = {
+        generate: async () => ({
+            role: "assistant",
+            text: "not-json",
+        }),
+    };
+    const supervisor = new Supervisor(failingAdapter);
+    expect((await supervisor.decide("fix bug")).route).toBe("CODE_ONLY");
+
+    const invalidGuard = new InputGuardrails({
+        generate: async () => ({
+            role: "assistant",
+            text: JSON.stringify({ wrong: true }),
+        }),
+    });
+    const blocked = await invalidGuard.validate({
+        agentName: "Test",
+        input: "normal coding task",
+        timestamp: new Date(),
+    });
+    expect(blocked.isSafe).toBe(false);
+
+    const secretOut = await new OutputGuardrails(failingAdapter).outputValidation({
+        role: "assistant",
+        text: ["AKIA", "ABCDEFGHIJKLMNOP"].join(""),
+    });
+    expect(secretOut.isSafe).toBe(false);
+
+    const openAiAuth = toAgentFriendlyError(
+        { status: 401 },
+        { provider: "openai" },
+    );
+    expect(openAiAuth.userMessage).toContain("OpenAI");
+    expect(openAiAuth.userMessage).toContain("rexa config set-provider-key openai");
+
+    const anthropicRate = toAgentFriendlyError(
+        { status: 429 },
+        { provider: "anthropic" },
+    );
+    expect(anthropicRate.userMessage).toContain("Anthropic");
 });

@@ -26,10 +26,10 @@ export class ResearchAgent {
         private maxSteps = 60,
         private name = "ResearchAgent",
         _sandbox?: ExecutionManager,
-        apiKey?: string,
+        guardProvider?: LLMProvider | string,
     ) {
-        this.inputGuardrails = new InputGuardrails(apiKey);
-        this.outputGuardrails = new OutputGuardrails(apiKey);
+        this.inputGuardrails = new InputGuardrails(guardProvider);
+        this.outputGuardrails = new OutputGuardrails(guardProvider);
     }
 
     async execute(

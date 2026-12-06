@@ -1,4 +1,7 @@
 
+import type { ProviderId } from "../providers/ProviderSettings";
+import { providerDisplayName } from "../providers/ProviderFactory";
+
 export type ErrorKind =
     | "cancelled"
     | "auth"
@@ -35,6 +38,8 @@ export interface FriendlyErrorOptions {
      *   toAgentFriendlyError(err, { userCancelled: userSignal.aborted })
      */
     userCancelled?: boolean;
+    /** Active LLM provider for accurate user-facing error messages. Defaults to "gemini". */
+    provider?: ProviderId;
 }
 
 // ---------------------------------------------------------------------------
@@ -376,11 +381,26 @@ function matchStrong(rule: Rule, shape: Shape): { status?: number } | undefined 
     return undefined;
 }
 
-function build(rule: Rule, shape: Shape, matchedStatus?: number): FriendlyErrorInfo {
+function formatProviderMessage(message: string, provider: ProviderId = "gemini"): string {
+    if (provider === "gemini") {
+        return message;
+    }
+    const name = providerDisplayName(provider);
+    return message
+        .replaceAll("Gemini", name)
+        .replaceAll("rexa config set-key", `rexa config set-provider-key ${provider}`);
+}
+
+function build(
+    rule: Rule,
+    shape: Shape,
+    matchedStatus?: number,
+    provider: ProviderId = "gemini",
+): FriendlyErrorInfo {
     const statusCode = matchedStatus ?? shape.httpStatuses[0] ?? rule.defaultStatus;
     return {
         kind: rule.kind,
-        userMessage: rule.userMessage,
+        userMessage: formatProviderMessage(rule.userMessage, provider),
         isTemporary: rule.isTemporary,
         ...(statusCode !== undefined ? { statusCode } : {}),
         ...(rule.isTemporary && shape.retryAfterMs !== undefined ? { retryAfterMs: shape.retryAfterMs } : {}),
@@ -422,11 +442,11 @@ export function toAgentFriendlyError(error: unknown, options: FriendlyErrorOptio
 
     for (const rule of RULES) {
         const hit = matchStrong(rule, shape);
-        if (hit) return build(rule, shape, hit.status);
+        if (hit) return build(rule, shape, hit.status, options.provider);
     }
 
     for (const rule of RULES) {
-        if (rule.weakText?.test(shape.text)) return build(rule, shape);
+        if (rule.weakText?.test(shape.text)) return build(rule, shape, undefined, options.provider);
     }
 
     return unknownError(shape.httpStatuses[0]);

@@ -6,6 +6,7 @@ import type { RunCallbacks, RunEvidenceEvent } from "../agent/RunCallbacks";
 import { emitEvidence } from "../agent/RunCallbacks";
 import type { LLMProvider } from "../providers/LLMProvider";
 import type { LLMResponse } from "../providers/LLMResponse";
+import type { ProviderSettings } from "../providers/ProviderSettings";
 import { DEFAULT_GEMINI_MODEL } from "../providers/gemini/GeminiProtocol";
 import { workspaceSnapshot } from "../verification/VerificationRunner";
 import { Workspace } from "../tools/Workspace";
@@ -41,6 +42,7 @@ export async function collectMetadata(
     workspace: string,
     prompt: string,
     mode: AgentMode,
+    providerSettings?: ProviderSettings,
 ): Promise<RunMetadata> {
     const sourceRoot = path.resolve(import.meta.dir, "../..");
     let packageVersion = "unknown";
@@ -75,9 +77,9 @@ export async function collectMetadata(
             workspaceState,
             permissionsHash:
                 policy.sessionGrants === 0 ? fingerprint(policy.rules) : null,
-            provider: "gemini",
-            model: DEFAULT_GEMINI_MODEL,
-            reasoning: "default",
+            provider: providerSettings?.provider ?? "gemini",
+            model: providerSettings?.model ?? DEFAULT_GEMINI_MODEL,
+            reasoning: providerSettings?.reasoning ?? "default",
             platform: `${process.platform}-${process.arch}`,
             runtime: `bun-${Bun.version}`,
         },
@@ -100,9 +102,11 @@ export class EvaluationTracker {
                 path.resolve(store.directory, "../.."),
                 prompt,
                 mode,
+                this.getProviderSettings?.(),
             ),
         private warn: (message: string) => void = (message) =>
             console.warn(message),
+        private getProviderSettings?: () => ProviderSettings,
     ) {}
 
     selectTask(taskId?: string): void {

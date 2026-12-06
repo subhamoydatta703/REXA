@@ -10,6 +10,8 @@ import { marked } from "marked";
 import { markedTerminal } from "marked-terminal";
 import * as readline from "node:readline";
 import type { AgentMode, PromptInput } from "../agent/AgentMode";
+import type { ProviderId } from "../providers/ProviderSettings";
+import { providerDisplayName } from "../providers/ProviderFactory";
 
 export class AgentUI {
     
@@ -17,6 +19,11 @@ export class AgentUI {
     
     private static accentTheme = gradient(["#ffff09ff","#ffff09ff"]);
     private static readonly version = "v2.0.0";
+    private static activeProvider: ProviderId = "gemini";
+
+    static setActiveProvider(provider: ProviderId): void {
+        this.activeProvider = provider;
+    }
 
     private static readonly ansiPattern = /\x1b\[[0-9;]*m/g;
     private static markdownConfigured = false;
@@ -176,23 +183,29 @@ export class AgentUI {
             .toLowerCase();
         const status = details.status ?? details.statusCode ?? details.code ?? nested.status ?? nested.code;
 
-        if (status === 401 || status === 403 || /api[_ ]key|unauthenticated|permission denied/.test(message)) {
-            return "Looks like your Gemini API key isn't working or expired. Run 'rexa config set-key' to update it, bro.";
+        const providerName = providerDisplayName(this.activeProvider);
+        const keyCommand =
+            this.activeProvider === "gemini"
+                ? "rexa config set-key"
+                : `rexa config set-provider-key ${this.activeProvider}`;
+
+        if (status === 401 || status === 403 || /api[_ ]key|unauthenticated|permission denied|authentication failed/.test(message)) {
+            return `Looks like your ${providerName} API key isn't working or expired. Run '${keyCommand}' to update it, bro.`;
         }
         if (status === 429 || /rate limit|resource exhausted|quota exceeded/.test(message)) {
-            return "Hold up, Gemini hit a rate limit. Give it a moment, then try again, bro.";
+            return `Hold up, ${providerName} hit a rate limit. Give it a moment, then try again, bro.`;
         }
-        if (status === 503 || /high demand|overloaded|service unavailable|temporarily unavailable/.test(message)) {
-            return "Gemini is under heavy load right now. Give it a sec and run that again, bro.";
+        if (status === 503 || status === 529 || /high demand|overloaded|service unavailable|temporarily unavailable/.test(message)) {
+            return `${providerName} is under heavy load right now. Give it a sec and run that again, bro.`;
         }
         if (status === 504 || /timed out|deadline exceeded/.test(message)) {
-            return "Gemini took too long to answer. Give it another shot, bro.";
+            return `${providerName} took too long to answer. Give it another shot, bro.`;
         }
         if (/fetch failed|network error|econnrefused|enotfound|ehostunreach|connection (?:refused|reset)/.test(message)) {
-            return "Can't connect to Gemini right now. Check your internet connection or VPN and let's try again.";
+            return `Can't connect to ${providerName} right now. Check your internet connection or VPN and let's try again.`;
         }
-        if (/model.*not found|unsupported model|invalid model/.test(message)) {
-            return "Gemini couldn't find that model. Double-check the model name in your config, bro.";
+        if (/model.*not found|unsupported model|invalid model|model unavailable/.test(message)) {
+            return `${providerName} couldn't find that model. Double-check the model name in your config, bro.`;
         }
         if (/context|token limit|input token count/.test(message)) {
             return "This conversation got too long for the model. Start a fresh session or trim the history, bro.";
