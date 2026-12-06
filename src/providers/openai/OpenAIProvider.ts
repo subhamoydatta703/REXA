@@ -109,13 +109,16 @@ export class OpenAIProvider implements LLMProvider {
                 strict: false,
             }));
 
+            const effectiveReasoning = callbacks?.fast
+                ? "low"
+                : this.settings.reasoning;
             const requestBody: Record<string, unknown> = {
                 model: this.settings.model,
                 input,
                 stream: true,
                 ...(systemInstruction ? { instructions: systemInstruction } : {}),
-                ...(this.settings.reasoning !== "default"
-                    ? { reasoning: { effort: this.settings.reasoning } }
+                ...(effectiveReasoning !== "default"
+                    ? { reasoning: { effort: effectiveReasoning } }
                     : {}),
                 ...(toolDefinitions.length > 0
                     ? { tools: toolDefinitions }

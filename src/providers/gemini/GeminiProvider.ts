@@ -97,7 +97,9 @@ export class GeminiProvider implements LLMProvider {
                 parametersJsonSchema: z.toJSONSchema(tool.parameters),
             }));
             const contents = geminiContents(messages, this.settings.model);
-            const thinkingLevel = geminiThinkingLevel(this.settings.reasoning);
+            const thinkingLevel = callbacks?.fast
+                ? ThinkingLevel.LOW
+                : geminiThinkingLevel(this.settings.reasoning);
 
             return await withBoundedRetry(
                 "gemini",

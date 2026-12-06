@@ -1,5 +1,5 @@
 import { AgentUI } from "./AgentUI";
-import { clearActiveSpinner } from "./TerminalState";
+import { clearActiveSpinner, setCancelKeyHooks } from "./TerminalState";
 import type { AgentMode } from "../agent/AgentMode";
 import type { RunCallbacks } from "../agent/RunCallbacks";
 import type { LLMResponse } from "../providers/LLMResponse";
@@ -72,9 +72,39 @@ export class CLI {
         const spinner = AgentUI.startSpinner();
         const cancellation = new AbortController();
         const cancel = () => {
+            if (cancellation.signal.aborted) return;
             cancellation.abort(new Error("Task cancelled by user."));
             AgentUI.updateSpinner(spinner, "cancelling...");
         };
+        const onRawData = (chunk: Buffer | string) => {
+            const raw =
+                typeof chunk === "string" ? chunk : chunk.toString("utf8");
+            if (raw.includes("\x03")) {
+                cancel();
+            }
+        };
+        const attachRawCancel = () => {
+            if (!process.stdin.isTTY) return;
+            try {
+                process.stdin.setRawMode(true);
+            } catch {
+                /* Ignore if TTY cannot enter raw mode. */
+            }
+            process.stdin.resume();
+            process.stdin.on("data", onRawData);
+        };
+        const detachRawCancel = () => {
+            if (!process.stdin.isTTY) return;
+            process.stdin.off("data", onRawData);
+            try {
+                process.stdin.setRawMode(false);
+            } catch {
+                /* Ignore if TTY already closed. */
+            }
+            process.stdin.pause();
+        };
+        attachRawCancel();
+        setCancelKeyHooks({ pause: detachRawCancel, resume: attachRawCancel });
         process.on("SIGINT", cancel);
         let streamed = false;
         const callbacks: RunCallbacks = {
@@ -128,7 +158,10 @@ export class CLI {
                 AgentUI.renderError(error);
             }
         } finally {
+            setCancelKeyHooks(undefined);
+            detachRawCancel();
             process.off("SIGINT", cancel);
+            clearActiveSpinner(spinner);
         }
     }
 }

@@ -517,6 +517,7 @@ export class AgentUI {
             text: chalk.gray("thinking..."),
             spinner: "dots",
             prefixText: " ",
+            discardStdin: false,
         }).start();
         setActiveSpinner(spinner);
         return spinner;

@@ -128,7 +128,7 @@ export class InputGuardrails {
             [],
             undefined,
             undefined,
-            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA, signal },
+            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA, signal, fast: true },
         );
         if (response.error) {
             throw new Error(response.error.message);

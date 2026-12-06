@@ -44,7 +44,7 @@ export class Supervisor {
                 [],
                 undefined,
                 undefined,
-                { responseSchema: SUPERVISOR_RESPONSE_SCHEMA, signal },
+                { responseSchema: SUPERVISOR_RESPONSE_SCHEMA, signal, fast: true },
             );
             signal?.throwIfAborted();
             if (response.error) {

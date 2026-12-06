@@ -133,8 +133,11 @@ export class AnthropicProvider implements LLMProvider {
             }));
 
             const outputConfig: Record<string, unknown> = {};
-            if (this.settings.reasoning !== "default") {
-                outputConfig.effort = this.settings.reasoning;
+            const effectiveReasoning = callbacks?.fast
+                ? "low"
+                : this.settings.reasoning;
+            if (effectiveReasoning !== "default") {
+                outputConfig.effort = effectiveReasoning;
             }
             if (callbacks?.responseSchema) {
                 outputConfig.format = {

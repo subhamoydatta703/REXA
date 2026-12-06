@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import type { AgentMode } from "../agent/AgentMode";
@@ -30,6 +31,11 @@ interface TaskRunner {
 type RunMetadata = Pick<EvaluationRecord, "context" | "rexa">;
 
 async function observeWorkspace(directory: string): Promise<string | null> {
+    const resolved = path.resolve(directory);
+    const home = path.resolve(os.homedir());
+    if (resolved === home || resolved === path.parse(resolved).root) {
+        return null;
+    }
     try {
         return await workspaceSnapshot(new Workspace(directory));
     } catch {
