@@ -60,6 +60,37 @@ function toolStatusDetail(toolCall: ToolCall): string {
         }
         return `[${command}${args ? " " + args : ""}]`.trim();
     }
+    if (toolCall.name === "code_tool") {
+        if (Array.isArray(params.operations)) {
+            const summary = (params.operations as { operation?: string; path?: string }[])
+                .slice(0, 3)
+                .map((op) => `${op.operation ?? "edit"} ${op.path ?? ""}`.trim())
+                .join(", ");
+            const extra =
+                params.operations.length > 3
+                    ? ` +${params.operations.length - 3} more`
+                    : "";
+            return `[${summary}${extra}]`;
+        }
+        const op = String(params.operation || "edit");
+        const targetPath = String(params.path || "");
+        return targetPath ? `[${op} ${targetPath}]` : `[${op}]`;
+    }
+    if (toolCall.name === "read_file") {
+        return params.path ? `[${String(params.path)}]` : "";
+    }
+    if (toolCall.name === "search_code") {
+        const query = String(params.query || params.pattern || "").slice(0, 60);
+        return query ? `["${query}"]` : "";
+    }
+    if (toolCall.name === "glob_files") {
+        const pattern = String(params.pattern || "").slice(0, 60);
+        return pattern ? `[${pattern}]` : "";
+    }
+    if (toolCall.name === "read_url") {
+        const url = String(params.url || "").slice(0, 80);
+        return url ? `[${url}]` : "";
+    }
     if (toolCall.name === "search") {
         return `[query: "${params.query || ""}"]`;
     }
@@ -68,6 +99,9 @@ function toolStatusDetail(toolCall: ToolCall): string {
             ? params.args.join(" ")
             : String(params.command || "");
         return `[git ${args}]`.trim();
+    }
+    if (toolCall.name === "save_memory" || toolCall.name === "search_memory") {
+        return "[long-term memory]";
     }
     return "";
 }
@@ -415,6 +449,9 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
         });
         const duration = ((Date.now() - startTime) / 1000).toFixed(1) + "s";
         logger.debug(`Tool completed: ${toolCall.name}`, { duration });
+        callbacks?.onStatus?.(
+            `[${toolCall.name}] done (${duration})${detail ? ` ${detail}` : ""}`,
+        );
         callbacks?.onStatus?.(agentStatus);
         this.messages.push(
             toolResultMessage(toolCall, { result: prepareToolResult(result) }),

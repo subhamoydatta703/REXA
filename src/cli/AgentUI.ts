@@ -524,12 +524,35 @@ export class AgentUI {
     }
 
     
-    static updateSpinner(spinner: Ora, status: string): void {
+    static updateSpinner(spinner: Ora, status: string, expanded = false): void {
         if (!spinner.isSpinning) return;
         const toolStatus = /^(\[[^\]]+\])(.*)$/.exec(status);
-        spinner.text = toolStatus
-            ? chalk.cyan(toolStatus[1] || "") + chalk.gray(toolStatus[2] || "")
-            : chalk.gray(status);
+        const body = toolStatus
+            ? this.cosmosAccent(toolStatus[1] || "") + this.muted(toolStatus[2] || "")
+            : this.muted(status);
+        const hint = this.subtle(
+            expanded ? "  (Ctrl+O collapse)" : "  (Ctrl+O details)",
+        );
+        spinner.text = body + hint;
+    }
+
+    static renderActivityLine(line: string): void {
+        const toolStatus = /^(\[[^\]]+\])(.*)$/.exec(line);
+        const formatted = toolStatus
+            ? this.cosmosAccent(toolStatus[1] || "") + this.muted(toolStatus[2] || "")
+            : this.muted(line);
+        console.log("  " + this.subtle("│ ") + formatted);
+    }
+
+    static renderActivityToggle(expanded: boolean): void {
+        console.log(
+            "  " +
+                this.subtle(
+                    expanded
+                        ? "▾ Activity (Ctrl+O to collapse)"
+                        : "▸ Activity collapsed (Ctrl+O to expand)",
+                ),
+        );
     }
 
     static beginStreamingResponse(spinner: Ora): void {

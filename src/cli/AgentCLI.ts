@@ -71,16 +71,59 @@ export class CLI {
     private async runTask(userInput: string, mode: AgentMode): Promise<void> {
         const spinner = AgentUI.startSpinner();
         const cancellation = new AbortController();
+        let expanded = false;
+        let currentStatus = "thinking...";
+        const activityLog: string[] = [];
+
+        const recordActivity = (entry: string) => {
+            const clean = sanitizeStored(entry).trim();
+            if (!clean || activityLog.at(-1) === clean) {
+                return;
+            }
+            activityLog.push(clean);
+            if (expanded) {
+                const wasSpinning = spinner.isSpinning;
+                if (wasSpinning) spinner.stop();
+                AgentUI.renderActivityLine(clean);
+                if (wasSpinning && !cancellation.signal.aborted) {
+                    spinner.start();
+                    AgentUI.updateSpinner(spinner, currentStatus, expanded);
+                }
+            }
+        };
+
+        const toggleExpanded = () => {
+            if (cancellation.signal.aborted) return;
+            expanded = !expanded;
+            const wasSpinning = spinner.isSpinning;
+            if (wasSpinning) spinner.stop();
+            AgentUI.renderActivityToggle(expanded);
+            if (expanded) {
+                for (const entry of activityLog) {
+                    AgentUI.renderActivityLine(entry);
+                }
+            }
+            if (wasSpinning) {
+                spinner.start();
+                AgentUI.updateSpinner(spinner, currentStatus, expanded);
+            }
+        };
+
         const cancel = () => {
             if (cancellation.signal.aborted) return;
             cancellation.abort(new Error("Task cancelled by user."));
-            AgentUI.updateSpinner(spinner, "cancelling...");
+            currentStatus = "cancelling...";
+            AgentUI.updateSpinner(spinner, currentStatus, expanded);
         };
         const onRawData = (chunk: Buffer | string) => {
             const raw =
                 typeof chunk === "string" ? chunk : chunk.toString("utf8");
             if (raw.includes("\x03")) {
                 cancel();
+                return;
+            }
+            if (raw.includes("\x0f")) {
+                toggleExpanded();
             }
         };
         const attachRawCancel = () => {
@@ -122,7 +165,14 @@ export class CLI {
             },
             onStatus: (status) => {
                 if (!cancellation.signal.aborted) {
-                    AgentUI.updateSpinner(spinner, status);
+                    currentStatus = status;
+                    recordActivity(status);
+                    AgentUI.updateSpinner(spinner, status, expanded);
+                }
+            },
+            onEvidence: (event) => {
+                if (event.kind === "route") {
+                    recordActivity(`route -> ${event.route}`);
                 }
             },
             onToken: (token) => {
