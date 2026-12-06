@@ -31,4 +31,6 @@ export interface RunCallbacks {
     onStatus?: (status: string) => void;
     onToken?: (token: string) => void;
     onEvidence?: (event: RunEvidenceEvent) => void;
+    /** Set by Orchestrator after it has already run InputGuardrails on this exact input. */
+    inputValidated?: boolean;
 }

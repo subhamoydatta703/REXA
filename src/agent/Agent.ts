@@ -432,6 +432,7 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
         if (notice) {
             response = { ...response, text: `${response.text}\n\n${notice}` };
         }
+        callbacks?.onStatus?.("validating output...");
         const finalResponse = await this.outputGuardrails.outputValidation(
             response,
             callbacks?.signal,
@@ -539,17 +540,19 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
             timestamp: new Date(),
         };
 
-        const inputValidation = await this.inputGuardrails.validate(
-            context,
-            callbacks?.signal,
-        );
-        emitEvidence(callbacks, {
-            kind: "guardrail",
-            component: "coding input",
-            isSafe: inputValidation.isSafe,
-        });
-        if (inputValidation.isSafe === false) {
-            throw new Error(inputValidation.reason);
+        if (!callbacks?.inputValidated) {
+            const inputValidation = await this.inputGuardrails.validate(
+                context,
+                callbacks?.signal,
+            );
+            emitEvidence(callbacks, {
+                kind: "guardrail",
+                component: "coding input",
+                isSafe: inputValidation.isSafe,
+            });
+            if (inputValidation.isSafe === false) {
+                throw new Error(inputValidation.reason);
+            }
         }
 
         try {
@@ -665,6 +668,7 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
                 }
 
                 // Review the proposed tool calls before execution.
+                callbacks?.onStatus?.("reviewing plan...");
                 const reflection = await this.reflectOnPlan(
                     response,
                     callbacks?.signal,

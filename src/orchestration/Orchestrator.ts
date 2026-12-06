@@ -24,6 +24,7 @@ export class Orchestrator {
     ): Promise<LLMResponse> {
         const signal = callbacks?.signal;
         signal?.throwIfAborted();
+        callbacks?.onStatus?.("checking input...");
         const inputValidation = await this.inputGuardrails.validate(
             {
                 agentName: "Orchestrator",
@@ -42,7 +43,7 @@ export class Orchestrator {
             throw new Error(inputValidation.reason);
         }
 
-        callbacks?.onStatus?.("thinking...");
+        callbacks?.onStatus?.("routing...");
         const supervisorDecision = isUrlInspectionRequest(content)
             ? {
                   route: "RESEARCH_ONLY" as const,
@@ -50,6 +51,11 @@ export class Orchestrator {
               }
             : await this.supervisor.decide(content, signal);
         signal?.throwIfAborted();
+
+        const validatedCallbacks: RunCallbacks = {
+            ...callbacks,
+            inputValidated: true,
+        };
 
         emitEvidence(callbacks, {
             kind: "route",
@@ -68,7 +74,7 @@ export class Orchestrator {
             return { role: "assistant", text };
         }
         if (supervisorDecision.route === "CODE_ONLY") {
-            return this.agent.run(content, mode, callbacks);
+            return this.agent.run(content, mode, validatedCallbacks);
         }
         if (
             supervisorDecision.route === "RESEARCH_ONLY" ||
@@ -77,11 +83,11 @@ export class Orchestrator {
             // Planning stays in the main agent, where the dispatcher allows
             // only read and web tools; this research workflow runs in act mode.
             if (mode === "plan") {
-                return this.agent.run(content, mode, callbacks);
+                return this.agent.run(content, mode, validatedCallbacks);
             }
             const researchResponse = await this.researchAgent.execute(
                 content,
-                callbacks,
+                validatedCallbacks,
             );
             if (supervisorDecision.route === "RESEARCH_ONLY") {
                 await this.agent.recordExchange?.(
@@ -97,7 +103,7 @@ export class Orchestrator {
             return this.agent.run(
                 content,
                 mode,
-                callbacks,
+                validatedCallbacks,
                 researchResponse.text || "No external findings.",
             );
         }

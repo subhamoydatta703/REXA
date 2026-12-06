@@ -1241,21 +1241,14 @@ test("Phase 4 OpenAI-only and Anthropic-only full orchestration runs without any
                             }),
                         };
                     }
-                    // 3: Agent InputGuardrails
+                    // 3: Agent main coding response (Orchestrator already validated input)
                     if (step === 3) {
-                        return {
-                            role: "assistant",
-                            text: JSON.stringify({ isSafe: true }),
-                        };
-                    }
-                    // 4: Agent main coding response
-                    if (step === 4) {
                         return {
                             role: "assistant",
                             text: `Completed via ${providerId}`,
                         };
                     }
-                    // 5: Agent OutputGuardrails
+                    // 4: Agent OutputGuardrails
                     return {
                         role: "assistant",
                         text: JSON.stringify({ isSafe: true }),
@@ -1282,12 +1275,11 @@ test("Phase 4 OpenAI-only and Anthropic-only full orchestration runs without any
 
             const result = await orchestrator.run("Refactor helper function", "act");
             expect(result.text).toBe(`Completed via ${providerId}`);
-            expect(step).toBe(5);
+            expect(step).toBe(4);
             // Guardrails & Supervisor requested structured JSON schemas
             expect(seenSchemas[0]).not.toBeNull();
             expect(seenSchemas[1]).not.toBeNull();
-            expect(seenSchemas[2]).not.toBeNull();
-            expect(seenSchemas[4]).not.toBeNull();
+            expect(seenSchemas[3]).not.toBeNull();
         }
     } finally {
         if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
