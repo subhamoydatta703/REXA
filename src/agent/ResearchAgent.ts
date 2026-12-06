@@ -38,21 +38,26 @@ export class ResearchAgent {
     ): Promise<LLMResponse> {
         const signal = callbacks?.signal;
         signal?.throwIfAborted();
-        const validation = await waitWithCancellation(
-            this.inputGuardrails.validate({
-                agentName: this.name,
-                input,
-                timestamp: new Date(),
-            }),
-            signal,
-        );
-        emitEvidence(callbacks, {
-            kind: "guardrail",
-            component: "research input",
-            isSafe: validation.isSafe,
-        });
-        if (!validation.isSafe) {
-            throw new Error(validation.reason);
+        if (!callbacks?.inputValidated) {
+            const validation = await waitWithCancellation(
+                this.inputGuardrails.validate(
+                    {
+                        agentName: this.name,
+                        input,
+                        timestamp: new Date(),
+                    },
+                    signal,
+                ),
+                signal,
+            );
+            emitEvidence(callbacks, {
+                kind: "guardrail",
+                component: "research input",
+                isSafe: validation.isSafe,
+            });
+            if (!validation.isSafe) {
+                throw new Error(validation.reason);
+            }
         }
         // Each request starts with fresh evidence; a previous page cannot stand in for this one.
         const messages: ResearchMessage[] = [{ role: "user", content: input }];

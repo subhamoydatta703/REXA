@@ -5,7 +5,11 @@ import gradient from "gradient-string";
 import ora, { type Ora } from "ora";
 import os from "node:os";
 import path from "node:path";
-import { clearActiveSpinner, setActiveSpinner } from "./TerminalState";
+import {
+    clearActiveSpinner,
+    setActiveInputHandler,
+    setActiveSpinner,
+} from "./TerminalState";
 import { marked } from "marked";
 import { markedTerminal } from "marked-terminal";
 import * as readline from "node:readline";
@@ -17,9 +21,13 @@ import packageJson from "../../package.json";
 
 export class AgentUI {
     
-    private static theme = gradient(["#f9f908", "#38BDF8", "#818CF8"]);
-    
-    private static accentTheme = gradient(["#ffff09ff", "#38BDF8"]);
+    // Calm Starlight Cosmos palette: velvety nebula blues & soft lavender on deep space slate.
+    private static theme = gradient(["#93C5FD", "#A5B4FC", "#C4B5FD"]);
+    private static accentTheme = gradient(["#93C5FD", "#C4B5FD"]);
+    private static readonly cosmosAccent = chalk.hex("#A5B4FC");
+    private static readonly muted = chalk.hex("#7E8AA8");
+    private static readonly subtle = chalk.hex("#4C5574");
+    private static readonly softWhite = chalk.hex("#E2E8F0");
     static readonly packageVersion = packageJson.version;
     private static readonly displayVersion = `v${packageJson.version.split(".")[0] || "3"}`;
     private static activeProvider: ProviderId = "gemini";
@@ -127,9 +135,9 @@ export class AgentUI {
     private static printResponseHeader(): void {
         console.log("");
         const now = new Date();
-        const time = chalk.gray(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
-        const modelTag = chalk.cyan(this.formatResponseModelTag());
-        console.log("  " + this.accentTheme("rexa") + chalk.gray(" · ") + modelTag + chalk.gray(" · ") + time);
+        const time = this.muted(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
+        const modelTag = this.muted(this.formatResponseModelTag());
+        console.log("  " + this.softWhite.bold("rexa") + this.subtle(" · ") + modelTag + this.subtle(" · ") + time);
         console.log("");
     }
 
@@ -144,54 +152,40 @@ export class AgentUI {
         }
     }
 
-    private static displayHeader(mode: AgentMode = "act"): void {
-        const label = `REXA COSMOS · ${this.displayVersion}`;
-        const tag = "Multi-Model Autonomous Engine";
-        const toggle = "[PLAN] ↹ ACT  · Tab switches";
-        const content = `${label}  |  ${tag}  |  ${toggle}`;
-        const width = content.length + 4;
-
-        const modeLabel = (target: AgentMode) => target === mode
-            ? chalk.cyan.bold(`[${target.toUpperCase()}]`)
-            : target.toUpperCase();
-        const headerLine =
-            chalk.gray("│  ") +
-            chalk.bold.white(label) +
-            chalk.gray("  |  ") +
-            chalk.bold.yellow(tag) +
-            chalk.gray("  |  ") +
+    private static buildHeaderLine(mode: AgentMode): { line: string } {
+        const modeLabel = (target: AgentMode) => {
+            if (target !== mode) {
+                return this.muted(target.toUpperCase());
+            }
+            return target === "act"
+                ? chalk.hex("#6EE7B7").bold("ACT")
+                : chalk.hex("#FCD34D").bold("PLAN");
+        };
+        const line =
+            "  " +
+            this.softWhite.bold(`REXA ${this.displayVersion}`) +
+            this.subtle(" · ") +
+            this.cosmosAccent("COSMOS") +
+            this.subtle("   │   ") +
             modeLabel("plan") +
-            chalk.gray(" ↹ ") +
+            this.subtle(" / ") +
             modeLabel("act") +
-            chalk.gray("  · Tab switches  │");
+            this.muted("  (Tab)");
+        return { line };
+    }
 
-        console.log(chalk.gray(`╭${"─".repeat(width)}╮`));
-        console.log(headerLine);
-        console.log(chalk.gray(`╰${"─".repeat(width)}╯`));
+    private static displayHeader(mode: AgentMode = "act"): void {
+        console.log(this.buildHeaderLine(mode).line);
     }
 
     private static updateHeaderMode(mode: AgentMode, composerContentRows: number = 0): void {
-        const label = `REXA COSMOS · ${this.displayVersion}`;
-        const tag = "Multi-Model Autonomous Engine";
-        const modeLabel = (target: AgentMode) => target === mode
-            ? chalk.cyan.bold(`[${target.toUpperCase()}]`)
-            : target.toUpperCase();
-        const headerLine =
-            chalk.gray("│  ") +
-            chalk.bold.white(label) +
-            chalk.gray("  |  ") +
-            chalk.bold.yellow(tag) +
-            chalk.gray("  |  ") +
-            modeLabel("plan") +
-            chalk.gray(" ↹ ") +
-            modeLabel("act") +
-            chalk.gray("  · Tab switches  │");
+        const { line } = this.buildHeaderLine(mode);
 
         // Do not rely on ANSI cursor-save slots: Windows terminals may share
         // them. Address the known header row relative to the input instead.
         const rowsToHeader = this.headerToPromptRows + composerContentRows;
         process.stdout.write(
-            `\x1b[${rowsToHeader}A\r\x1b[2K${headerLine}\x1b[${rowsToHeader}B\r`,
+            `\x1b[?2026h\x1b[?25l\x1b[${rowsToHeader}A\r\x1b[2K${line}\x1b[${rowsToHeader}B\r\x1b[?25h\x1b[?2026l`,
         );
     }
 
@@ -250,32 +244,23 @@ export class AgentUI {
 
         // The wordmark gets its own frame so the heavier glyphs read clearly
         // at a glance while retaining the existing yellow-to-gray gradient.
-        console.log(this.theme(`╭${logoBorder}╮`));
+        console.log("");
         for (const line of logoLines) {
-            console.log(this.theme(`│  ${line.padEnd(logoWidth)}  │`));
+            console.log("  " + this.theme(line.padEnd(logoWidth)));
         }
-        const badge = `C O S M O S  ·  ${this.displayVersion}`;
-        const badgePadLeft = Math.max(0, Math.floor((logoWidth - badge.length) / 2));
-        const badgePadRight = Math.max(0, logoWidth - badge.length - badgePadLeft);
-        console.log(
-            this.theme("│  ") +
-                " ".repeat(badgePadLeft) +
-                chalk.bold.cyan(badge) +
-                " ".repeat(badgePadRight) +
-                this.theme("  │"),
-        );
-        console.log(this.theme(`╰${logoBorder}╯`));
+        console.log("");
         this.displayHeader(mode);
         console.log(
-            chalk.gray("  ") +
-                chalk.cyan(this.formatActiveSettings()),
+            "  " + this.muted("/model  /provider  /reasoning  /help"),
         );
-        console.log(
-            chalk.gray("  Commands: /model · /provider · /reasoning · /diff · /undo · /help"),
-        );
-
         console.log("");
-        console.log(chalk.bold.yellow("  ❯ ") + chalk.gray("Yo, it's me... ") + chalk.bold.white("REXA COSMOS") + chalk.gray(". What's the plan?"));
+        console.log(
+            "  " +
+                this.cosmosAccent("❯ ") +
+                this.muted("Yo, it's me... ") +
+                this.softWhite("REXA") +
+                this.muted(". What's the plan?"),
+        );
         console.log("");
     }
 
@@ -284,11 +269,10 @@ export class AgentUI {
         const resolved = path.resolve(workspace);
         const home = path.resolve(os.homedir());
         const isBroadWorkspace = resolved === home || resolved === path.parse(resolved).root;
-        this.headerToPromptRows = isBroadWorkspace ? 9 : 8;
+        this.headerToPromptRows = isBroadWorkspace ? 7 : 6;
 
-        // console.log(chalk.gray("  Workspace mounted read/write in sandbox: ") + chalk.white(resolved));
         if (isBroadWorkspace) {
-            console.log(chalk.yellow("  Warning: start REXA inside a project folder, not your home or drive root."));
+            console.log(chalk.hex("#FCD34D")("  Note: start REXA inside a project folder, not your home or drive root."));
         }
         console.log("");
     }
@@ -305,50 +289,43 @@ export class AgentUI {
         }
 
         return new Promise((resolve, reject) => {
-            const stdin = process.stdin;
             const stdout = process.stdout;
-            const wasRaw = stdin.isRaw;
             let mode = initialMode;
             let value = "";
             let previousContentRows = 0;
 
             const composer = () => {
                 const terminalWidth = stdout.columns || 100;
-                // No leading indent: this outer edge intentionally aligns with
-                // the logo frame and the status strip above it.
-                const innerWidth = Math.max(32, terminalWidth - 4);
+                const indent = "  ";
+                const innerWidth = Math.max(32, terminalWidth - 6);
                 const textWidth = Math.max(1, innerWidth - 3);
                 const contentLines = this.splitIntoDisplayLines(value, textWidth);
-                const statusHintRaw = ` [${mode.toUpperCase()}] · ${providerDisplayName(this.activeSettings.provider)} · ${this.activeSettings.model} · ${this.activeSettings.reasoning} `;
-                const statusHint = this.truncateToWidth(statusHintRaw, Math.max(0, innerWidth - 4));
-                const availableTop = Math.max(0, innerWidth - statusHint.length);
-                const leftTop = Math.floor(availableTop / 2);
-                const rightTop = availableTop - leftTop;
+                const borderColor = mode === "act"
+                    ? this.subtle
+                    : chalk.hex("#92702B");
+                const modeBadge = mode === "act"
+                    ? chalk.hex("#6EE7B7")("ACT")
+                    : chalk.hex("#FCD34D")("PLAN");
+                const modelInfo = ` ${providerDisplayName(this.activeSettings.provider)} · ${this.activeSettings.model} · ${this.activeSettings.reasoning} `;
+                const labelRaw = ` ${mode.toUpperCase()} ·${modelInfo}`;
+                const labelText = this.truncateToWidth(labelRaw, Math.max(0, innerWidth - 6));
+                const styledLabel = labelText === labelRaw
+                    ? " " + modeBadge + this.subtle(" ·") + this.muted(modelInfo)
+                    : this.muted(labelText);
+                const rightFill = Math.max(0, innerWidth - 2 - labelText.length);
                 const top =
-                    chalk.cyan("╭") +
-                    chalk.cyan("─".repeat(leftTop)) +
-                    chalk.bold.white(statusHint) +
-                    chalk.cyan("─".repeat(rightTop)) +
-                    chalk.cyan("╮");
-                const bottomHintRaw = innerWidth >= 56
-                    ? " Tab mode · /model · /reasoning · Enter send "
-                    : " Enter send ";
-                const bottomHint = this.truncateToWidth(bottomHintRaw, Math.max(0, innerWidth - 4));
-                const availableBottom = Math.max(0, innerWidth - bottomHint.length);
-                const leftBottom = Math.floor(availableBottom / 2);
-                const rightBottom = availableBottom - leftBottom;
-                const bottom =
-                    chalk.cyan("╰") +
-                    chalk.cyan("─".repeat(leftBottom)) +
-                    chalk.gray(bottomHint) +
-                    chalk.cyan("─".repeat(rightBottom)) +
-                    chalk.cyan("╯");
+                    indent +
+                    borderColor("╭──") +
+                    styledLabel +
+                    borderColor("─".repeat(rightFill)) +
+                    borderColor("╮");
+                const bottom = indent + borderColor(`╰${"─".repeat(innerWidth)}╯`);
                 const rows = contentLines.map((line, index) => {
                     const prefix = index === 0
-                        ? chalk.cyan.bold(" ❯ ")
-                        : chalk.gray("   ");
+                        ? this.cosmosAccent(" ❯ ")
+                        : "   ";
                     const padding = " ".repeat(Math.max(0, textWidth - this.visibleLength(line)));
-                    return chalk.gray("│") + prefix + line + padding + chalk.gray("│");
+                    return indent + borderColor("│") + prefix + line + padding + borderColor("│");
                 });
 
                 return { top, rows, bottom, contentRows: contentLines.length, currentLine: contentLines.at(-1) || "" };
@@ -357,79 +334,292 @@ export class AgentUI {
             const erasePreviousComposer = () => {
                 if (previousContentRows === 0) return;
 
-                // The cursor rests on the last content row. Move to the top,
-                // erase the old box, then return to its top-left corner.
-                stdout.write(`\x1b[${previousContentRows}A\r`);
+                // Build one atomic sequence so the box clears in a single frame.
                 const totalRows = previousContentRows + 2;
+                let seq = "\x1b[?2026h\x1b[?25l";
+                seq += `\x1b[${previousContentRows}A\r`;
                 for (let index = 0; index < totalRows; index++) {
-                    stdout.write("\x1b[2K");
-                    if (index < totalRows - 1) stdout.write("\x1b[1B\r");
+                    seq += "\x1b[2K";
+                    if (index < totalRows - 1) seq += "\x1b[1B\r";
                 }
-                stdout.write(`\x1b[${totalRows - 1}A\r`);
+                seq += `\x1b[${totalRows - 1}A\r`;
+                seq += "\x1b[?25h\x1b[?2026l";
+                stdout.write(seq);
             };
 
             const render = () => {
                 const view = composer();
-                erasePreviousComposer();
-                stdout.write(`${view.top}\n${view.rows.join("\n")}\n${view.bottom}`);
+                const lines = [view.top, ...view.rows, view.bottom];
+                const prevTotalRows = previousContentRows > 0 ? previousContentRows + 2 : 0;
+
+                // Single synchronized write with cursor hidden prevents visible blank frames.
+                let frame = "\x1b[?2026h\x1b[?25l";
+                if (previousContentRows > 0) {
+                    frame += `\x1b[${previousContentRows}A\r`;
+                }
+                for (let index = 0; index < lines.length; index++) {
+                    frame += `\x1b[2K${lines[index]}`;
+                    if (index < lines.length - 1) {
+                        frame += "\n";
+                    }
+                }
+                // Clear any extra trailing rows left behind when multi-line input shrinks.
+                const extraRows = prevTotalRows - lines.length;
+                if (extraRows > 0) {
+                    for (let index = 0; index < extraRows; index++) {
+                        frame += "\n\x1b[2K";
+                    }
+                    frame += `\x1b[${extraRows}A\r`;
+                }
 
                 // Return from the lower border to the final editable row and
                 // put the cursor immediately after the user's final character.
-                stdout.write("\x1b[1A\r");
-                const cursorColumn = 4 + this.visibleLength(view.currentLine);
-                stdout.write(`\x1b[${cursorColumn}C`);
+                const cursorColumn = 6 + this.visibleLength(view.currentLine);
+                frame += `\x1b[1A\r\x1b[${cursorColumn}C`;
+                frame += "\x1b[?25h\x1b[?2026l";
+
+                stdout.write(frame);
                 previousContentRows = view.contentRows;
             };
 
             const cleanup = () => {
-                stdin.off("keypress", onKeypress);
-                if (!wasRaw) stdin.setRawMode(false);
+                setActiveInputHandler(undefined);
             };
 
-            const onKeypress = (character: string, key: readline.Key) => {
-                if (key.ctrl && key.name === "c") {
-                    cleanup();
-                    reject(new Error("Prompt cancelled."));
-                    return;
-                }
-                if (key.name === "tab") {
-                    mode = mode === "plan" ? "act" : "plan";
-                    this.updateHeaderMode(mode, previousContentRows);
-                    render();
-                    return;
-                }
-                const insertsNewLine =
-                    (key.name === "return" || key.name === "enter") && key.shift ||
-                    key.ctrl && key.name === "j";
-                if (insertsNewLine) {
-                        value += "\n";
-                        render();
+            const onData = (chunk: Buffer | string) => {
+                const raw = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+                if (!raw) return;
+
+                // Handle pasted multi-character input and individual keys cleanly.
+                let index = 0;
+                let changed = false;
+                while (index < raw.length) {
+                    const ch = raw[index]!;
+
+                    // Ctrl+C
+                    if (ch === "\x03") {
+                        cleanup();
+                        stdout.write("\x1b[1B\r\n");
+                        reject(new Error("Prompt cancelled."));
                         return;
+                    }
+
+                    // Escape sequences (arrow keys, Shift+Enter CSI-u, bracketed paste, etc.)
+                    if (ch === "\x1b") {
+                        const rest = raw.slice(index);
+                        if (rest.startsWith("\x1b[13;2u")) {
+                            value += "\n";
+                            changed = true;
+                            index += 7;
+                            continue;
+                        }
+                        const csi = /^\x1b\[[0-?]*[ -/]*[@-~]/.exec(rest);
+                        if (csi) {
+                            index += csi[0].length;
+                            continue;
+                        }
+                        const ss3 = /^\x1bO./.exec(rest);
+                        if (ss3) {
+                            index += ss3[0].length;
+                            continue;
+                        }
+                        index += 1;
+                        continue;
+                    }
+
+                    // Tab switches PLAN / ACT
+                    if (ch === "\t") {
+                        mode = mode === "plan" ? "act" : "plan";
+                        this.updateHeaderMode(mode, previousContentRows);
+                        changed = true;
+                        index += 1;
+                        continue;
+                    }
+
+                    // Ctrl+J inserts newline
+                    if (ch === "\n") {
+                        value += "\n";
+                        changed = true;
+                        index += 1;
+                        continue;
+                    }
+
+                    // Enter submits
+                    if (ch === "\r") {
+                        cleanup();
+                        // Collapse the input box into a clean submitted prompt line so
+                        // only one active composer box appears at a time.
+                        erasePreviousComposer();
+                        if (value.trim()) {
+                            const submittedLines = value.split("\n");
+                            for (const [lineIndex, line] of submittedLines.entries()) {
+                                const prefix = lineIndex === 0
+                                    ? this.cosmosAccent("  ❯ ")
+                                    : "    ";
+                                stdout.write(`${prefix}${this.softWhite(line)}\n`);
+                            }
+                        }
+                        resolve({ value, mode });
+                        return;
+                    }
+
+                    // Backspace (DEL 0x7f or BS 0x08)
+                    if (ch === "\x7f" || ch === "\x08") {
+                        value = Array.from(value).slice(0, -1).join("");
+                        changed = true;
+                        index += 1;
+                        continue;
+                    }
+
+                    // Ignore other control characters
+                    if (ch.charCodeAt(0) < 0x20) {
+                        index += 1;
+                        continue;
+                    }
+
+                    // Printable character (preserve surrogate pairs)
+                    const codePoint = raw.codePointAt(index)!;
+                    const glyph = String.fromCodePoint(codePoint);
+                    value += glyph;
+                    changed = true;
+                    index += glyph.length;
                 }
-                if (key.name === "return" || key.name === "enter") {
-                    cleanup();
-                    // Leave the completed composer intact and start the agent
-                    // activity on a clean line directly beneath it.
-                    stdout.write("\x1b[1B\r\n");
-                    resolve({ value, mode });
-                    return;
-                }
-                if (key.name === "backspace") {
-                    value = Array.from(value).slice(0, -1).join("");
-                    render();
-                    return;
-                }
-                if (!key.ctrl && !key.meta && character) {
-                    value += character;
+
+                if (changed) {
                     render();
                 }
             };
 
-            readline.emitKeypressEvents(stdin);
-            stdin.setRawMode(true);
-            stdin.resume();
-            stdin.on("keypress", onKeypress);
+            setActiveInputHandler(onData);
             render();
+        });
+    }
+
+    /**
+     * Native raw-mode selector that shares REXA's persistent stdin dispatcher.
+     * Avoids @inquirer/prompts + readline closing/pausing stdin on Windows/Bun after Ctrl+C.
+     */
+    static async selectOption<T>(
+        message: string,
+        choices: ({ name: string; value: T } | { separator: string })[],
+    ): Promise<T> {
+        const selectableIndices = choices
+            .map((choice, index) => ("value" in choice ? index : -1))
+            .filter((index) => index >= 0);
+        if (!selectableIndices.length) {
+            throw new Error("No selectable options available.");
+        }
+
+        const activeIndex = selectableIndices.find((index) => {
+            const item = choices[index];
+            return item && "name" in item && item.name.includes("[active]");
+        });
+        let cursorPos = activeIndex !== undefined
+            ? selectableIndices.indexOf(activeIndex)
+            : 0;
+
+        return new Promise<T>((resolve, reject) => {
+            const stdout = process.stdout;
+            let renderedLines = 0;
+
+            const renderMenu = () => {
+                const selectedChoiceIndex = selectableIndices[cursorPos]!;
+                const lines: string[] = [
+                    "  " + this.cosmosAccent("? ") + this.softWhite.bold(message),
+                ];
+                for (let index = 0; index < choices.length; index++) {
+                    const item = choices[index]!;
+                    if ("separator" in item) {
+                        lines.push("  " + this.subtle(item.separator));
+                        continue;
+                    }
+                    const isSelected = index === selectedChoiceIndex;
+                    lines.push(
+                        isSelected
+                            ? "  " + this.cosmosAccent("❯ ") + chalk.hex("#93C5FD").bold(item.name)
+                            : "    " + this.muted(item.name),
+                    );
+                }
+                lines.push(
+                    "  " + this.subtle("↑↓ navigate · Enter select · Esc/Ctrl+C cancel"),
+                );
+
+                let frame = "\x1b[?2026h\x1b[?25l";
+                if (renderedLines > 0) {
+                    frame += `\x1b[${renderedLines}A\r`;
+                }
+                for (const line of lines) {
+                    frame += `\x1b[2K${line}\n`;
+                }
+                frame += "\x1b[?25h\x1b[?2026l";
+                stdout.write(frame);
+                renderedLines = lines.length;
+            };
+
+            const clearMenu = (summary?: string) => {
+                let frame = "\x1b[?2026h\x1b[?25l";
+                if (renderedLines > 0) {
+                    frame += `\x1b[${renderedLines}A\r`;
+                    for (let index = 0; index < renderedLines; index++) {
+                        frame += "\x1b[2K";
+                        if (index < renderedLines - 1) frame += "\x1b[1B\r";
+                    }
+                    frame += `\x1b[${renderedLines - 1}A\r`;
+                }
+                if (summary) {
+                    frame += summary + "\n";
+                }
+                frame += "\x1b[?25h\x1b[?2026l";
+                stdout.write(frame);
+                renderedLines = 0;
+            };
+
+            const onData = (chunk: Buffer | string) => {
+                const raw = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+                if (!raw) return;
+
+                // Ctrl+C or bare Esc cancels cleanly without touching stdin raw mode
+                if (raw === "\x03" || raw === "\x1b") {
+                    setActiveInputHandler(undefined);
+                    clearMenu();
+                    reject(new Error("Selection cancelled."));
+                    return;
+                }
+
+                // Up arrow (\x1b[A or \x1bOA) or 'k'
+                if (raw === "\x1b[A" || raw === "\x1bOA" || raw === "k") {
+                    cursorPos = Math.max(0, cursorPos - 1);
+                    renderMenu();
+                    return;
+                }
+
+                // Down arrow (\x1b[B or \x1bOB) or 'j'
+                if (raw === "\x1b[B" || raw === "\x1bOB" || raw === "j") {
+                    cursorPos = Math.min(selectableIndices.length - 1, cursorPos + 1);
+                    renderMenu();
+                    return;
+                }
+
+                // Enter confirms
+                if (raw === "\r" || raw === "\n") {
+                    const chosen = choices[selectableIndices[cursorPos]!] as {
+                        name: string;
+                        value: T;
+                    };
+                    setActiveInputHandler(undefined);
+                    clearMenu(
+                        "  " +
+                            chalk.hex("#6EE7B7")("✔ ") +
+                            this.softWhite(message) +
+                            " " +
+                            this.cosmosAccent(chosen.name),
+                    );
+                    resolve(chosen.value);
+                }
+            };
+
+            setActiveInputHandler(onData);
+            renderMenu();
         });
     }
 
@@ -440,18 +630,42 @@ export class AgentUI {
             text: chalk.gray("thinking..."),
             spinner: "dots",
             prefixText: " ",
+            discardStdin: false,
         }).start();
         setActiveSpinner(spinner);
         return spinner;
     }
 
     
-    static updateSpinner(spinner: Ora, status: string): void {
+    static updateSpinner(spinner: Ora, status: string, expanded = false): void {
         if (!spinner.isSpinning) return;
         const toolStatus = /^(\[[^\]]+\])(.*)$/.exec(status);
-        spinner.text = toolStatus
-            ? chalk.cyan(toolStatus[1] || "") + chalk.gray(toolStatus[2] || "")
-            : chalk.gray(status);
+        const body = toolStatus
+            ? this.cosmosAccent(toolStatus[1] || "") + this.muted(toolStatus[2] || "")
+            : this.muted(status);
+        const hint = this.subtle(
+            expanded ? "  (Ctrl+O collapse)" : "  (Ctrl+O details)",
+        );
+        spinner.text = body + hint;
+    }
+
+    static renderActivityLine(line: string): void {
+        const toolStatus = /^(\[[^\]]+\])(.*)$/.exec(line);
+        const formatted = toolStatus
+            ? this.cosmosAccent(toolStatus[1] || "") + this.muted(toolStatus[2] || "")
+            : this.muted(line);
+        console.log("  " + this.subtle("│ ") + formatted);
+    }
+
+    static renderActivityToggle(expanded: boolean): void {
+        console.log(
+            "  " +
+                this.subtle(
+                    expanded
+                        ? "▾ Activity (Ctrl+O to collapse)"
+                        : "▸ Activity collapsed (Ctrl+O to expand)",
+                ),
+        );
     }
 
     static beginStreamingResponse(spinner: Ora): void {
@@ -507,9 +721,9 @@ export class AgentUI {
         console.log("");
 
         const now = new Date();
-        const time = chalk.gray(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
-        const modelTag = chalk.cyan(this.formatResponseModelTag());
-        console.log("  " + this.accentTheme("rexa") + chalk.gray(" · ") + modelTag + chalk.gray(" · ") + time);
+        const time = this.muted(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
+        const modelTag = this.muted(this.formatResponseModelTag());
+        console.log("  " + this.softWhite.bold("rexa") + this.subtle(" · ") + modelTag + this.subtle(" · ") + time);
         console.log("");
 
         // Render markdown first, then wrap each output line
@@ -522,6 +736,17 @@ export class AgentUI {
             }
         }
 
+        console.log("");
+    }
+
+    /** Render local slash-command output without an AI model response header. */
+    static renderSystemNotice(text: string): void {
+        const cleaned = text?.trim();
+        if (!cleaned) return;
+        console.log("");
+        for (const line of cleaned.split("\n")) {
+            console.log("  " + this.muted(line));
+        }
         console.log("");
     }
 

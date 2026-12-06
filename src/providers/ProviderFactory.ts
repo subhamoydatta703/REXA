@@ -14,7 +14,7 @@ export interface ProviderFactoryOptions {
 export function providerDisplayName(provider: ProviderId): string {
     switch (provider) {
         case "gemini":
-            return "Gemini";
+            return "Google";
         case "openai":
             return "OpenAI";
         case "anthropic":

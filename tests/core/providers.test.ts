@@ -1198,7 +1198,7 @@ test("Phase 4 ProviderFactory and ProviderManager lock task snapshots and valida
             model: DEFAULT_GEMINI_MODEL,
             reasoning: "default",
         }),
-    ).rejects.toThrow("No API key configured for Gemini");
+    ).rejects.toThrow("No API key configured for Google");
     expect(manager.getSettings().provider).toBe("openai");
 
     await manager.select({
@@ -1241,21 +1241,14 @@ test("Phase 4 OpenAI-only and Anthropic-only full orchestration runs without any
                             }),
                         };
                     }
-                    // 3: Agent InputGuardrails
+                    // 3: Agent main coding response (Orchestrator already validated input)
                     if (step === 3) {
-                        return {
-                            role: "assistant",
-                            text: JSON.stringify({ isSafe: true }),
-                        };
-                    }
-                    // 4: Agent main coding response
-                    if (step === 4) {
                         return {
                             role: "assistant",
                             text: `Completed via ${providerId}`,
                         };
                     }
-                    // 5: Agent OutputGuardrails
+                    // 4: Agent OutputGuardrails
                     return {
                         role: "assistant",
                         text: JSON.stringify({ isSafe: true }),
@@ -1282,12 +1275,11 @@ test("Phase 4 OpenAI-only and Anthropic-only full orchestration runs without any
 
             const result = await orchestrator.run("Refactor helper function", "act");
             expect(result.text).toBe(`Completed via ${providerId}`);
-            expect(step).toBe(5);
+            expect(step).toBe(4);
             // Guardrails & Supervisor requested structured JSON schemas
             expect(seenSchemas[0]).not.toBeNull();
             expect(seenSchemas[1]).not.toBeNull();
-            expect(seenSchemas[2]).not.toBeNull();
-            expect(seenSchemas[4]).not.toBeNull();
+            expect(seenSchemas[3]).not.toBeNull();
         }
     } finally {
         if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
@@ -1427,7 +1419,7 @@ test("Phase 5 ProviderCommands handles interactive and direct /provider, /model 
         reasoning: "max",
     });
     const modelMenuText = JSON.stringify(seenMenus[0]);
-    expect(modelMenuText).toContain("Gemini (configured)");
+    expect(modelMenuText).toContain("Google (configured)");
     expect(modelMenuText).toContain("OpenAI (configured)");
     expect(modelMenuText).toContain("Anthropic (configured)");
 
@@ -2036,4 +2028,44 @@ test("Phase 7 keeps three verification files, aligns v3 version, and runs connec
         expect(report).toContain("Stage: completed");
         expect(report).toContain("auth-test: passed");
     }
+});
+
+test("Ctrl+C cancellation aborts Orchestrator immediately during InputGuardrails or Supervisor without continuing", async () => {
+    const controller = new AbortController();
+    let supervisorCalled = false;
+    const slowProvider: LLMProvider = {
+        generate: async (_msgs, _tools, _sys, _mem, callbacks) => {
+            return new Promise((_resolve, reject) => {
+                const onAbort = () =>
+                    reject(
+                        callbacks?.signal?.reason ?? new Error("cancelled"),
+                    );
+                if (callbacks?.signal?.aborted) {
+                    onAbort();
+                    return;
+                }
+                callbacks?.signal?.addEventListener("abort", onAbort, {
+                    once: true,
+                });
+            });
+        },
+    };
+    const orchestrator = new Orchestrator(
+        {
+            decide: async () => {
+                supervisorCalled = true;
+                return { route: "DIRECT", reason: "test", directResponse: "hi" };
+            },
+        },
+        new ResearchAgent(slowProvider, new ToolRegistry()),
+        new Agent(slowProvider, new ToolRegistry()),
+        new InputGuardrails(slowProvider),
+    );
+
+    const runPromise = orchestrator.run("run cls", "act", {
+        signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(new Error("Task cancelled by user.")), 15);
+    await expect(runPromise).rejects.toThrow("Task cancelled by user.");
+    expect(supervisorCalled).toBe(false);
 });

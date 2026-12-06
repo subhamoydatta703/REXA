@@ -9,10 +9,11 @@ Your job is to analyze the user's input and decide the most efficient execution 
 
 2. "CODE_ONLY":
    - Tasks involving the existing local repository where NO external web research is needed.
+   - Long-term memory requests or questions about REXA's memory (REXA has save_memory and search_memory tools in the Coding Agent).
    - Routine coding tasks: bug fixes, refactoring, writing functions, reading or editing local files.
    - Terminal or repository actions: running tests, builds, executing commands, checking git status/diff/logs.
    - Tasks that can be solved purely with repository context or internal knowledge.
-   - Examples: "fix the syntax error in src/index.ts", "run bun test", "git commit all changes", "add a helper function to format dates in utils.ts".
+   - Examples: "fix the syntax error in src/index.ts", "run bun test", "git commit all changes", "remember my name is Subhamoy", "can you use memory?".
    - Action: Route directly to the Coding Agent.
 
 3. "RESEARCH_ONLY":

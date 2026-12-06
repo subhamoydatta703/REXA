@@ -5,6 +5,8 @@ import type { RunCallbacks } from "../agent/RunCallbacks";
 
 export type GenerateCallbacks = Pick<RunCallbacks, "onToken" | "signal"> & {
     responseSchema?: Record<string, unknown>;
+    /** Hint for internal classifier calls (Supervisor/Guardrails) to use minimal reasoning latency. */
+    fast?: boolean;
 };
 
 export interface LLMProvider {

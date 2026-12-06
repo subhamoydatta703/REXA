@@ -46,7 +46,7 @@ async function main() {
 
     program
         .name("rexa")
-        .description("REXA COSMOS · v3 — Multi-Model Autonomous Engine")
+        .description("REXA v3 · COSMOS — Multi-Model Autonomous Engine")
         .version(packageJson.version)
         .enablePositionalOptions()
         .option(

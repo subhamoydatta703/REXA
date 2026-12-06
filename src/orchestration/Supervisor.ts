@@ -32,7 +32,11 @@ export class Supervisor {
                 : providerOrApiKey;
     }
 
-    async decide(query: string): Promise<SupervisorDecision> {
+    async decide(
+        query: string,
+        signal?: AbortSignal,
+    ): Promise<SupervisorDecision> {
+        signal?.throwIfAborted();
         try {
             const prompt = `${SupervisorPrompt}\n\n User Input: \n\n ${query}`;
             const response = await this.provider.generate(
@@ -40,8 +44,9 @@ export class Supervisor {
                 [],
                 undefined,
                 undefined,
-                { responseSchema: SUPERVISOR_RESPONSE_SCHEMA },
+                { responseSchema: SUPERVISOR_RESPONSE_SCHEMA, signal, fast: true },
             );
+            signal?.throwIfAborted();
             if (response.error) {
                 throw new Error(response.error.message);
             }
@@ -73,6 +78,9 @@ export class Supervisor {
                     : {}),
             };
         } catch (error) {
+            if (signal?.aborted) {
+                throw error;
+            }
             logger.debug(
                 "Supervisor classification failed, falling back to CODE_ONLY",
                 {

@@ -62,7 +62,6 @@
         "docker:down": "docker compose down",
         "docker:build": "docker compose build",
         "rexa": "bun run src/index.ts",
-        "postinstall": "prisma skills sync || exit 0",
         "contract:emit": "prisma contract emit"
     },
     "bin": {

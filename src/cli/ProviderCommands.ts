@@ -1,4 +1,6 @@
-import { password, select, Separator } from "@inquirer/prompts";
+import { password, Separator } from "@inquirer/prompts";
+import { resumeRawInput, suspendRawInput } from "./TerminalState";
+import { AgentUI } from "./AgentUI";
 import { ModelCatalog } from "../providers/ModelCatalog";
 import { providerDisplayName } from "../providers/ProviderFactory";
 import type { ProviderManager } from "../providers/ProviderManager";
@@ -127,14 +129,27 @@ export class ProviderCommands {
     ) {
         this.readKey =
             deps.readKey ??
-            ((provider) =>
-                password({
-                    message: `Enter your ${providerDisplayName(provider)} API key:`,
-                    mask: "*",
-                }));
+            (async (provider) => {
+                suspendRawInput();
+                try {
+                    return await password({
+                        message: `Enter your ${providerDisplayName(provider)} API key:`,
+                        mask: "*",
+                    });
+                } finally {
+                    resumeRawInput();
+                }
+            });
         this.choose =
             deps.choose ??
-            ((message, choices) => select({ message, choices }));
+            (async (message, choices) => {
+                const normalized = choices.map((choice) =>
+                    "value" in choice
+                        ? choice
+                        : { separator: choice.separator },
+                );
+                return AgentUI.selectOption(message, normalized);
+            });
     }
 
     async restoreSessionSelection(
@@ -164,7 +179,13 @@ export class ProviderCommands {
     }
 
     async handle(command: string, argument?: string): Promise<string | null> {
-        if (!["/provider", "/model", "/reasoning"].includes(command)) {
+        const normalized =
+            command === "/models"
+                ? "/model"
+                : command === "/providers"
+                  ? "/provider"
+                  : command;
+        if (!["/provider", "/model", "/reasoning"].includes(normalized)) {
             return null;
         }
         if (this.deps.providerManager.isTaskActive()) {
@@ -172,10 +193,10 @@ export class ProviderCommands {
                 "Cannot change provider, model, or reasoning while a task is running. Wait for the current task to finish.",
             );
         }
-        if (command === "/provider") {
+        if (normalized === "/provider") {
             return this.handleProvider(argument);
         }
-        if (command === "/model") {
+        if (normalized === "/model") {
             return this.handleModel(argument);
         }
         return this.handleReasoning(argument);
@@ -241,7 +262,7 @@ export class ProviderCommands {
             }
             try {
                 targetProvider = await this.choose(
-                    "Choose LLM provider",
+                    "Provider",
                     choices,
                 );
             } catch {
@@ -357,7 +378,7 @@ export class ProviderCommands {
         let selectedModel: ModelDefinition;
         try {
             const selectedKey = await this.choose(
-                "Choose model (grouped by provider)",
+                "Model",
                 groupedChoices,
             );
             const match = allModels.find(
@@ -395,7 +416,7 @@ export class ProviderCommands {
                     : "default";
             try {
                 selectedReasoning = await this.choose(
-                    `Choose reasoning effort for ${selectedModel.id}`,
+                    `Reasoning (${selectedModel.id})`,
                     buildReasoningChoices(selectedModel, currentEffort),
                 );
             } catch {
@@ -455,7 +476,7 @@ export class ProviderCommands {
             }
             try {
                 targetReasoning = await this.choose(
-                    `Choose reasoning effort for ${model.id}`,
+                    `Reasoning (${model.id})`,
                     buildReasoningChoices(model, current.reasoning),
                 );
             } catch {

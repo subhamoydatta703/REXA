@@ -50,7 +50,11 @@ export class OutputGuardrails {
         return this.provider;
     }
 
-    async outputValidation(response: LLMResponse): Promise<GuardrailResult> {
+    async outputValidation(
+        response: LLMResponse,
+        signal?: AbortSignal,
+    ): Promise<GuardrailResult> {
+        signal?.throwIfAborted();
         if (SecretScanner.containsSecret(response.text)) {
             return {
                 isSafe: false,
@@ -67,8 +71,11 @@ export class OutputGuardrails {
         }
 
         try {
-            return await this.outputGuardrail(provider, response);
+            return await this.outputGuardrail(provider, response, signal);
         } catch (error) {
+            if (signal?.aborted) {
+                throw error;
+            }
             logger.debug(
                 "Output guardrail AI check failed, falling back to safe",
                 {
@@ -86,6 +93,7 @@ export class OutputGuardrails {
     private async outputGuardrail(
         provider: LLMProvider,
         assistantResponse: LLMResponse,
+        signal?: AbortSignal,
     ): Promise<GuardrailResult> {
         const prompt = buildOutputGuardrailPrompt(assistantResponse);
         const response = await provider.generate(
@@ -93,7 +101,7 @@ export class OutputGuardrails {
             [],
             undefined,
             undefined,
-            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA },
+            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA, signal, fast: true },
         );
         if (response.error) {
             throw new Error(response.error.message);

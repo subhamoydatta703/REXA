@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { select } from "@inquirer/prompts";
 import { z } from "zod";
 import type { Tool } from "./ToolRegistry";
 import { workspaceDataDirectory } from "../utils/WorkspaceData";
+import { AgentUI } from "../cli/AgentUI";
 import { pauseActiveSpinner, resumeActiveSpinner } from "../cli/TerminalState";
 import { sanitizeStored } from "../utils/SanitizeStored";
 
@@ -100,17 +100,19 @@ export class PermissionService {
             }
             const paused = pauseActiveSpinner();
             try {
-                return await select({
-                    message: `Allow ${request.tool} (${request.effect ?? "unknown"})? ${JSON.stringify(sanitizeStored(request.params))}`,
-                    choices: [
-                        { name: "Allow once", value: "once" },
+                return await AgentUI.selectOption(
+                    `Allow ${request.tool} (${request.effect ?? "unknown"})? ${JSON.stringify(sanitizeStored(request.params))}`,
+                    [
+                        { name: "Allow once", value: "once" as const },
                         {
                             name: "Allow this exact operation for this session",
-                            value: "session",
+                            value: "session" as const,
                         },
-                        { name: "Deny", value: "deny" },
+                        { name: "Deny", value: "deny" as const },
                     ],
-                });
+                );
+            } catch {
+                return "deny";
             } finally {
                 resumeActiveSpinner(paused);
             }

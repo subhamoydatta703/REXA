@@ -1,4 +1,4 @@
-import { select, confirm } from "@inquirer/prompts";
+import { AgentUI } from "./AgentUI";
 import type { Agent } from "../agent/Agent";
 import type { AgentMode } from "../agent/AgentMode";
 import type { CheckpointStore } from "../tools/CheckpointStore";
@@ -19,16 +19,15 @@ export class LocalCommands {
         >,
         private checkpoints: CheckpointStore,
         private choose = async (sessions: { id: string; label: string }[]) =>
-            select({
-                message: "Choose a saved conversation",
-                choices: sessions.map((s) => ({ name: s.label, value: s.id })),
-            }),
+            AgentUI.selectOption(
+                "Choose a saved conversation",
+                sessions.map((s) => ({ name: s.label, value: s.id })),
+            ),
         private approveUndo = async () =>
-            confirm({
-                message:
-                    "Restore the latest checkpoint? Conflicting user edits will be preserved.",
-                default: false,
-            }),
+            AgentUI.selectOption("Restore the latest checkpoint? Conflicting user edits will be preserved.", [
+                { name: "No, cancel", value: false },
+                { name: "Yes, restore checkpoint", value: true },
+            ]),
         private evaluations?: EvaluationCommands,
         private providerCommands?: ProviderCommands,
     ) {}

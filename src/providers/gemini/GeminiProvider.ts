@@ -97,7 +97,9 @@ export class GeminiProvider implements LLMProvider {
                 parametersJsonSchema: z.toJSONSchema(tool.parameters),
             }));
             const contents = geminiContents(messages, this.settings.model);
-            const thinkingLevel = geminiThinkingLevel(this.settings.reasoning);
+            const thinkingLevel = callbacks?.fast
+                ? ThinkingLevel.LOW
+                : geminiThinkingLevel(this.settings.reasoning);
 
             return await withBoundedRetry(
                 "gemini",
@@ -141,16 +143,22 @@ export class GeminiProvider implements LLMProvider {
                             chunk.candidates?.[0]?.content?.parts ?? [];
                         parts.push(...chunkParts);
 
-                        const chunkCalls = chunk.functionCalls ?? [];
-                        const chunkText = chunk.text ?? "";
-                        extractedText += chunkText;
-                        const chunkHasFunctionCall =
-                            chunkCalls.length > 0 ||
-                            chunkParts.some(
+                        // Extract text directly from parts instead of `chunk.text` so
+                        // @google/genai does not log noisy non-text part warnings.
+                        const chunkText = chunkParts
+                            .filter(
                                 (part) =>
-                                    "functionCall" in part &&
-                                    Boolean(part.functionCall),
-                            );
+                                    !part.thought &&
+                                    typeof part.text === "string",
+                            )
+                            .map((part) => part.text!)
+                            .join("");
+                        extractedText += chunkText;
+                        const chunkHasFunctionCall = chunkParts.some(
+                            (part) =>
+                                "functionCall" in part &&
+                                Boolean(part.functionCall),
+                        );
 
                         // Tool turns are never user-facing. Stream only textual chunks
                         // that belong to a response chunk without a function call.
