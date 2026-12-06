@@ -2037,3 +2037,43 @@ test("Phase 7 keeps three verification files, aligns v3 version, and runs connec
         expect(report).toContain("auth-test: passed");
     }
 });
+
+test("Ctrl+C cancellation aborts Orchestrator immediately during InputGuardrails or Supervisor without continuing", async () => {
+    const controller = new AbortController();
+    let supervisorCalled = false;
+    const slowProvider: LLMProvider = {
+        generate: async (_msgs, _tools, _sys, _mem, callbacks) => {
+            return new Promise((_resolve, reject) => {
+                const onAbort = () =>
+                    reject(
+                        callbacks?.signal?.reason ?? new Error("cancelled"),
+                    );
+                if (callbacks?.signal?.aborted) {
+                    onAbort();
+                    return;
+                }
+                callbacks?.signal?.addEventListener("abort", onAbort, {
+                    once: true,
+                });
+            });
+        },
+    };
+    const orchestrator = new Orchestrator(
+        {
+            decide: async () => {
+                supervisorCalled = true;
+                return { route: "DIRECT", reason: "test", directResponse: "hi" };
+            },
+        },
+        new ResearchAgent(slowProvider, new ToolRegistry()),
+        new Agent(slowProvider, new ToolRegistry()),
+        new InputGuardrails(slowProvider),
+    );
+
+    const runPromise = orchestrator.run("run cls", "act", {
+        signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(new Error("Task cancelled by user.")), 15);
+    await expect(runPromise).rejects.toThrow("Task cancelled by user.");
+    expect(supervisorCalled).toBe(false);
+});

@@ -22,11 +22,17 @@ export class Orchestrator {
         mode: AgentMode = "act",
         callbacks?: RunCallbacks,
     ): Promise<LLMResponse> {
-        const inputValidation = await this.inputGuardrails.validate({
-            agentName: "Orchestrator",
-            input: content,
-            timestamp: new Date(),
-        });
+        const signal = callbacks?.signal;
+        signal?.throwIfAborted();
+        const inputValidation = await this.inputGuardrails.validate(
+            {
+                agentName: "Orchestrator",
+                input: content,
+                timestamp: new Date(),
+            },
+            signal,
+        );
+        signal?.throwIfAborted();
         emitEvidence(callbacks, {
             kind: "guardrail",
             component: "orchestrator input",
@@ -42,7 +48,8 @@ export class Orchestrator {
                   route: "RESEARCH_ONLY" as const,
                   reason: "Explicit URL inspection",
               }
-            : await this.supervisor.decide(content);
+            : await this.supervisor.decide(content, signal);
+        signal?.throwIfAborted();
 
         emitEvidence(callbacks, {
             kind: "route",

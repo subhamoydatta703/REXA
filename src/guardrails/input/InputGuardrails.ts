@@ -50,7 +50,11 @@ export class InputGuardrails {
         return this.provider;
     }
 
-    async validate(context: GuardrailContext): Promise<GuardrailResult> {
+    async validate(
+        context: GuardrailContext,
+        signal?: AbortSignal,
+    ): Promise<GuardrailResult> {
+        signal?.throwIfAborted();
         const trimmed = context.input.trim().toLowerCase();
         // Fast-path: Common greetings and simple identity questions bypass AI guardrail call
         if (
@@ -90,6 +94,7 @@ export class InputGuardrails {
             const llmResult = await this.inputGuardrail(
                 provider,
                 context.input,
+                signal,
             );
             if (llmResult.isSafe === false) {
                 return {
@@ -98,6 +103,9 @@ export class InputGuardrails {
                 };
             }
         } catch (error) {
+            if (signal?.aborted) {
+                throw error;
+            }
             logger.debug("Input guardrail AI check failed, falling back to safe", {
                 error: error instanceof Error ? error.message : String(error),
             });
@@ -112,6 +120,7 @@ export class InputGuardrails {
     private async inputGuardrail(
         provider: LLMProvider,
         userQuery: string,
+        signal?: AbortSignal,
     ): Promise<GuardrailResult> {
         const prompt = buildInputGuardrailPrompt(userQuery);
         const response = await provider.generate(
@@ -119,7 +128,7 @@ export class InputGuardrails {
             [],
             undefined,
             undefined,
-            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA },
+            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA, signal },
         );
         if (response.error) {
             throw new Error(response.error.message);

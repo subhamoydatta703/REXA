@@ -324,7 +324,9 @@ ${modeInstructions}
 
     private async reflectOnPlan(
         response: LLMResponse,
+        signal?: AbortSignal,
     ): Promise<{ isGood: boolean; feedback?: string }> {
+        signal?.throwIfAborted();
         const reflectionPrompt = `
 You have proposed the following plan (tool calls):
 ${JSON.stringify(response.toolcalls, null, 2)}
@@ -349,6 +351,7 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
             [],
             this.getSystemPrompt(),
             MEMORY_SEARCH_RULES_PROMPT,
+            { signal },
         );
 
         try {
@@ -429,8 +432,10 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
         if (notice) {
             response = { ...response, text: `${response.text}\n\n${notice}` };
         }
-        const finalResponse =
-            await this.outputGuardrails.outputValidation(response);
+        const finalResponse = await this.outputGuardrails.outputValidation(
+            response,
+            callbacks?.signal,
+        );
         emitEvidence(callbacks, {
             kind: "guardrail",
             component: "coding output",
@@ -534,7 +539,10 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
             timestamp: new Date(),
         };
 
-        const inputValidation = await this.inputGuardrails.validate(context);
+        const inputValidation = await this.inputGuardrails.validate(
+            context,
+            callbacks?.signal,
+        );
         emitEvidence(callbacks, {
             kind: "guardrail",
             component: "coding input",
@@ -657,7 +665,10 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
                 }
 
                 // Review the proposed tool calls before execution.
-                const reflection = await this.reflectOnPlan(response);
+                const reflection = await this.reflectOnPlan(
+                    response,
+                    callbacks?.signal,
+                );
                 if (!reflection.isGood) {
                     this.messages.push({
                         role: "assistant",

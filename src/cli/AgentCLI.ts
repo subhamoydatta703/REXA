@@ -90,7 +90,11 @@ export class CLI {
                         .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""),
                 );
             },
-            onStatus: (status) => AgentUI.updateSpinner(spinner, status),
+            onStatus: (status) => {
+                if (!cancellation.signal.aborted) {
+                    AgentUI.updateSpinner(spinner, status);
+                }
+            },
             onToken: (token) => {
                 if (!streamed) {
                     streamed = true;
@@ -112,9 +116,17 @@ export class CLI {
                 AgentUI.renderResponse(response?.text || "");
             }
         } catch (error) {
-            spinner.fail("Execution error.");
-            clearActiveSpinner(spinner);
-            AgentUI.renderError(error);
+            if (cancellation.signal.aborted) {
+                if (spinner.isSpinning) {
+                    spinner.stop();
+                }
+                clearActiveSpinner(spinner);
+                AgentUI.renderSystemNotice("Cancelled.");
+            } else {
+                spinner.fail("Execution error.");
+                clearActiveSpinner(spinner);
+                AgentUI.renderError(error);
+            }
         } finally {
             process.off("SIGINT", cancel);
         }
