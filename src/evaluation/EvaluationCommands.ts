@@ -1,8 +1,46 @@
 import { EvaluationTracker } from "./EvaluationTracker";
+import {
+    EvidenceExporter,
+    type ExportFormat,
+} from "./EvidenceExporter";
+import type { SessionStore } from "../sessions/SessionStore";
+
+function parseExportArgument(
+    argument: string | undefined,
+    currentTask: string | undefined,
+): { target: string; format: ExportFormat } | null {
+    if (!argument) {
+        return currentTask ? { target: currentTask, format: "json" } : null;
+    }
+    if (argument === "json" || argument === "md") {
+        return currentTask ? { target: currentTask, format: argument } : null;
+    }
+    const colon = argument.lastIndexOf(":");
+    if (colon > 0) {
+        const suffix = argument.slice(colon + 1).toLowerCase();
+        if (suffix === "json" || suffix === "md") {
+            return {
+                target: argument.slice(0, colon),
+                format: suffix,
+            };
+        }
+        throw new Error(
+            "Unsupported export format. Use /evaluation-export [task-id|run-id|session-id][:json|:md].",
+        );
+    }
+    return { target: argument, format: "json" };
+}
 
 /** Local history controls; never sent to the model or counted as a task. */
 export class EvaluationCommands {
-    constructor(private tracker: EvaluationTracker) {}
+    private exporter: EvidenceExporter;
+
+    constructor(
+        private tracker: EvaluationTracker,
+        sessionStore?: SessionStore,
+    ) {
+        this.exporter = new EvidenceExporter(tracker.store, sessionStore);
+    }
 
     async handle(command: string, argument?: string): Promise<string | null> {
         if (command === "/evaluation-task") {
@@ -66,6 +104,32 @@ export class EvaluationCommands {
                 });
             }
             return JSON.stringify(await this.tracker.store.settings(), null, 2);
+        }
+        if (command === "/evaluation-export") {
+            const parsed = parseExportArgument(
+                argument,
+                this.tracker.currentTask(),
+            );
+            if (!parsed) {
+                return "No task selected yet. Run a task, use /evaluation-task <name>, or pass a task/run/session ID to /evaluation-export [target[:json|:md]].";
+            }
+            const result = await this.exporter.exportToFile(
+                parsed.target,
+                parsed.format,
+            );
+            return JSON.stringify(
+                {
+                    exportedPath: result.path,
+                    format: result.format,
+                    scope: result.evidence.scope,
+                    timelineEntries: result.evidence.timeline.length,
+                    provenance: result.evidence.provenance,
+                    omissions: result.evidence.omissions,
+                    gaps: result.evidence.gaps,
+                },
+                null,
+                2,
+            );
         }
         return null;
     }

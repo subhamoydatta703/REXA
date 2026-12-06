@@ -15,10 +15,16 @@ import { EvaluationStore } from "../../src/evaluation/EvaluationStore";
 import { EvaluationTracker } from "../../src/evaluation/EvaluationTracker";
 import { EvaluationCommands } from "../../src/evaluation/EvaluationCommands";
 import {
+    EvidenceExporter,
+    formatEvidenceMarkdown,
+} from "../../src/evaluation/EvidenceExporter";
+import {
     compareRecords,
     summarizeVerification,
     type EvaluationRecord,
 } from "../../src/evaluation/EvaluationRecord";
+import { SessionStore } from "../../src/sessions/SessionStore";
+import { SecretScanner } from "../../src/guardrails/types/SecretScanner";
 import { emitEvidence } from "../../src/agent/RunCallbacks";
 import type {
     VerificationEvidence,
@@ -556,4 +562,243 @@ test("local controls select tasks, list comparisons, protect baselines and confi
         "exact prompt",
     );
     expect(await commands.handle("/unrelated-command")).toBeNull();
+});
+
+test("H2 evidence export builds chronological redacted output without native signatures or private reasoning", async () => {
+    const sessions = new SessionStore(
+        directory,
+        path.join(directory, ".test-sessions"),
+    );
+    const session = await sessions.create();
+    const secret = ["sk", "live", "abcdefghijklmnopqrstuvwx"].join("_");
+    SecretScanner.registerCredential(secret);
+    session.messages = [
+        { role: "user", content: `Fix login using ${secret}` },
+        {
+            role: "model",
+            content: "Checking middleware",
+            toolCalls: [{ id: "call-1", name: "read_file", params: { path: "auth.ts" } }],
+            native: {
+                provider: "gemini",
+                model: "gemini-3.8-flash",
+                data: [{ thoughtSignature: "opaque-sig-123", thought: "private-chain" }],
+            },
+        },
+        {
+            role: "tool",
+            toolResults: [
+                {
+                    callId: "call-1",
+                    name: "read_file",
+                    output: {
+                        truncated: true,
+                        preview: `token=${secret}`,
+                        thoughtSignature: "nested-sig-456",
+                    },
+                },
+            ],
+        },
+        { role: "assistant", content: "Updated auth middleware." },
+    ];
+    session.verification = {
+        ...evidence(),
+        debuggingMessages: [
+            {
+                role: "model",
+                content: "Inspecting failure",
+                thoughtSignature: "debug-sig-789",
+            },
+        ],
+    };
+    await sessions.save(session);
+
+    const run1 = await store.save({
+        ...record(1, "authentication"),
+        sessionId: session.id,
+        promptPreview: `Fix login with ${secret}`,
+    });
+    const run2 = await store.save({
+        ...record(5, "authentication"),
+        sessionId: session.id,
+    });
+
+    const exporter = new EvidenceExporter(store, sessions, directory);
+    const exported = await exporter.build("authentication");
+    const serialized = JSON.stringify(exported);
+
+    expect(exported.format).toBe("rexa-development-evidence");
+    expect(exported.formatNotice).toContain("not claimed to match");
+    expect(exported.scope).toEqual({ kind: "task", id: "authentication" });
+    // Session is deduplicated in timeline and provenance even when referenced by two runs
+    const sessionEntries = exported.timeline.filter(
+        (entry) => entry.kind === "session",
+    );
+    expect(sessionEntries).toHaveLength(1);
+    expect(sessionEntries[0]?.turns.map((turn) => turn.index)).toEqual([
+        0, 1, 2, 3,
+    ]);
+    // Runs appear in chronological order (run1 before run2)
+    const runEntries = exported.timeline.filter(
+        (entry) => entry.kind === "evaluation_run",
+    );
+    expect(runEntries.map((entry) => entry.id)).toEqual([run1.id, run2.id]);
+    // No secrets, native blocks, thought signatures, or private reasoning leak
+    expect(serialized).not.toContain(secret);
+    expect(serialized).not.toContain("opaque-sig-123");
+    expect(serialized).not.toContain("nested-sig-456");
+    expect(serialized).not.toContain("debug-sig-789");
+    expect(serialized).not.toContain("private-chain");
+    expect(serialized).not.toContain('"native"');
+    expect(
+        exported.omissions.some((note) =>
+            note.includes("Omitted provider-native continuation metadata"),
+        ),
+    ).toBe(true);
+    expect(
+        exported.gaps.some((gap) => gap.includes("truncated at capture time")),
+    ).toBe(true);
+    expect(
+        exported.gaps.some((gap) =>
+            gap.includes("individual per-message timestamps"),
+        ),
+    ).toBe(true);
+
+    const markdown = formatEvidenceMarkdown(exported);
+    expect(markdown).toContain("# REXA Development Evidence Export");
+    expect(markdown).toContain(run1.id);
+    expect(markdown).toContain(session.id);
+    expect(markdown).not.toContain(secret);
+    expect(markdown).not.toContain("opaque-sig-123");
+});
+
+test("H2 evidence export reports missing sessions and unknown settings as explicit gaps", async () => {
+    const sessions = new SessionStore(
+        directory,
+        path.join(directory, ".test-sessions"),
+    );
+    const missingSessionId = randomUUID();
+    const directRun = await store.save({
+        ...record(1, "research-gap"),
+        sessionId: null,
+        context: {
+            ...record().context,
+            workspaceState: null,
+            permissionsHash: null,
+        },
+        rexa: {
+            packageVersion: "2.1.0",
+            revision: null,
+            sourceHash: null,
+        },
+    });
+    const orphanRun = await store.save({
+        ...record(2, "research-gap"),
+        sessionId: missingSessionId,
+    });
+
+    const exporter = new EvidenceExporter(store, sessions, directory);
+    const exported = await exporter.build("research-gap");
+
+    expect(
+        exported.provenance.find(
+            (item) => item.kind === "session" && item.id === missingSessionId,
+        )?.available,
+    ).toBe(false);
+    expect(
+        exported.gaps.some((gap) =>
+            gap.includes(`${directRun.id} has no linked coding session`),
+        ),
+    ).toBe(true);
+    expect(
+        exported.gaps.some((gap) =>
+            gap.includes(`${directRun.id} has no recorded starting workspace`),
+        ),
+    ).toBe(true);
+    expect(
+        exported.gaps.some((gap) =>
+            gap.includes(`${directRun.id} has no stable permission policy hash`),
+        ),
+    ).toBe(true);
+    expect(
+        exported.gaps.some((gap) =>
+            gap.includes(`${missingSessionId} could not be loaded`),
+        ),
+    ).toBe(true);
+    // Run-scoped export works by UUID too
+    const singleRun = await exporter.build(orphanRun.id);
+    expect(singleRun.scope).toEqual({ kind: "run", id: orphanRun.id });
+});
+
+test("H2 export command writes protected files to .rexa/exports and refuses symlinks", async () => {
+    const sessions = new SessionStore(
+        directory,
+        path.join(directory, ".test-sessions"),
+    );
+    const session = await sessions.create();
+    session.messages = [{ role: "user", content: "Check session export" }];
+    await sessions.save(session);
+    const savedRun = await store.save({
+        ...record(1, "export-cmd"),
+        sessionId: session.id,
+    });
+
+    const tracker = new EvaluationTracker(store);
+    const commands = new EvaluationCommands(tracker, sessions);
+    expect(await commands.handle("/evaluation-export")).toContain(
+        "No task selected",
+    );
+
+    await commands.handle("/evaluation-task", "export-cmd");
+    const jsonReply = await commands.handle("/evaluation-export");
+    const jsonSummary = JSON.parse(jsonReply!);
+    expect(jsonSummary.format).toBe("json");
+    expect(jsonSummary.scope).toEqual({ kind: "task", id: "export-cmd" });
+    expect(
+        await readFile(path.join(directory, ".rexa", "exports", ".gitignore"), "utf8"),
+    ).toBe("*\n");
+    const writtenJson = JSON.parse(
+        await readFile(jsonSummary.exportedPath, "utf8"),
+    );
+    expect(writtenJson.scope).toEqual({ kind: "task", id: "export-cmd" });
+
+    // Markdown export by session ID directly
+    const mdReply = await commands.handle(
+        "/evaluation-export",
+        `${session.id}:md`,
+    );
+    const mdSummary = JSON.parse(mdReply!);
+    expect(mdSummary.format).toBe("md");
+    expect(mdSummary.scope).toEqual({ kind: "session", id: session.id });
+    expect(await readFile(mdSummary.exportedPath, "utf8")).toContain(
+        savedRun.id,
+    );
+
+    // Invalid format fails cleanly
+    await expect(
+        commands.handle("/evaluation-export", "export-cmd:pdf"),
+    ).rejects.toThrow("Unsupported export format");
+
+    // EvaluationStore history remains unaffected by .rexa/exports
+    expect(await store.history("export-cmd")).toHaveLength(1);
+
+    // Symlink in export directory is refused
+    const symlinkDir = await mkdtemp(path.join(tmpdir(), "rexa-export-sym-"));
+    try {
+        const outside = path.join(symlinkDir, "outside");
+        await mkdir(outside, { recursive: true });
+        await mkdir(path.join(symlinkDir, ".rexa"), { recursive: true });
+        await symlink(
+            outside,
+            path.join(symlinkDir, ".rexa", "exports"),
+            "junction",
+        );
+        const symStore = new EvaluationStore(symlinkDir);
+        await symStore.save({ ...record(1, "sym-task"), sessionId: null });
+        const symExporter = new EvidenceExporter(symStore, sessions, symlinkDir);
+        await expect(symExporter.exportToFile("sym-task")).rejects.toThrow(
+            "symbolic links",
+        );
+    } finally {
+        await rm(symlinkDir, { recursive: true, force: true });
+    }
 });

@@ -272,6 +272,27 @@ export class EvaluationStore {
             .map(({ record, baseline }) => ({ record, baseline }));
     }
 
+    async findRun(
+        runId: string,
+    ): Promise<{ record: EvaluationRecord; baseline: boolean } | null> {
+        z.string().uuid().parse(runId);
+        const match = (await this.runs()).find(
+            (run) => run.record.id === runId,
+        );
+        return match
+            ? { record: match.record, baseline: match.baseline }
+            : null;
+    }
+
+    async runsForSession(
+        sessionId: string,
+    ): Promise<{ record: EvaluationRecord; baseline: boolean }[]> {
+        z.string().uuid().parse(sessionId);
+        return (await this.runs())
+            .filter((run) => run.record.sessionId === sessionId)
+            .map(({ record, baseline }) => ({ record, baseline }));
+    }
+
     private async removeRun(run: StoredRun): Promise<void> {
         const relative = `${run.record.taskId}/${run.record.id}`;
         const entries = await readdir(await this.safePath(relative));
