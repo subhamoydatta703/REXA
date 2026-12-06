@@ -86,16 +86,21 @@ export function clearActiveSpinner(spinner?: Ora): void {
     }
 }
 
+let savedSpinnerHandler: InputHandler | undefined;
+
 export function pauseActiveSpinner(): boolean {
-    suspendRawInput();
+    savedSpinnerHandler = activeInputHandler;
     if (!activeSpinner?.isSpinning) return false;
     activeSpinner.stop();
     return true;
 }
 
 export function resumeActiveSpinner(wasSpinning: boolean): void {
+    if (savedSpinnerHandler) {
+        setActiveInputHandler(savedSpinnerHandler);
+        savedSpinnerHandler = undefined;
+    }
     if (wasSpinning && activeSpinner && !activeSpinner.isSpinning) {
         activeSpinner.start();
     }
-    resumeRawInput();
 }

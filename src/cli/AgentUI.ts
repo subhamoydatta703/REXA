@@ -495,6 +495,134 @@ export class AgentUI {
         });
     }
 
+    /**
+     * Native raw-mode selector that shares REXA's persistent stdin dispatcher.
+     * Avoids @inquirer/prompts + readline closing/pausing stdin on Windows/Bun after Ctrl+C.
+     */
+    static async selectOption<T>(
+        message: string,
+        choices: ({ name: string; value: T } | { separator: string })[],
+    ): Promise<T> {
+        const selectableIndices = choices
+            .map((choice, index) => ("value" in choice ? index : -1))
+            .filter((index) => index >= 0);
+        if (!selectableIndices.length) {
+            throw new Error("No selectable options available.");
+        }
+
+        const activeIndex = selectableIndices.find((index) => {
+            const item = choices[index];
+            return item && "name" in item && item.name.includes("[active]");
+        });
+        let cursorPos = activeIndex !== undefined
+            ? selectableIndices.indexOf(activeIndex)
+            : 0;
+
+        return new Promise<T>((resolve, reject) => {
+            const stdout = process.stdout;
+            let renderedLines = 0;
+
+            const renderMenu = () => {
+                const selectedChoiceIndex = selectableIndices[cursorPos]!;
+                const lines: string[] = [
+                    "  " + this.cosmosAccent("? ") + this.softWhite.bold(message),
+                ];
+                for (let index = 0; index < choices.length; index++) {
+                    const item = choices[index]!;
+                    if ("separator" in item) {
+                        lines.push("  " + this.subtle(item.separator));
+                        continue;
+                    }
+                    const isSelected = index === selectedChoiceIndex;
+                    lines.push(
+                        isSelected
+                            ? "  " + this.cosmosAccent("❯ ") + chalk.hex("#93C5FD").bold(item.name)
+                            : "    " + this.muted(item.name),
+                    );
+                }
+                lines.push(
+                    "  " + this.subtle("↑↓ navigate · Enter select · Esc/Ctrl+C cancel"),
+                );
+
+                let frame = "\x1b[?2026h\x1b[?25l";
+                if (renderedLines > 0) {
+                    frame += `\x1b[${renderedLines}A\r`;
+                }
+                for (const line of lines) {
+                    frame += `\x1b[2K${line}\n`;
+                }
+                frame += "\x1b[?25h\x1b[?2026l";
+                stdout.write(frame);
+                renderedLines = lines.length;
+            };
+
+            const clearMenu = (summary?: string) => {
+                let frame = "\x1b[?2026h\x1b[?25l";
+                if (renderedLines > 0) {
+                    frame += `\x1b[${renderedLines}A\r`;
+                    for (let index = 0; index < renderedLines; index++) {
+                        frame += "\x1b[2K";
+                        if (index < renderedLines - 1) frame += "\x1b[1B\r";
+                    }
+                    frame += `\x1b[${renderedLines - 1}A\r`;
+                }
+                if (summary) {
+                    frame += summary + "\n";
+                }
+                frame += "\x1b[?25h\x1b[?2026l";
+                stdout.write(frame);
+                renderedLines = 0;
+            };
+
+            const onData = (chunk: Buffer | string) => {
+                const raw = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+                if (!raw) return;
+
+                // Ctrl+C or bare Esc cancels cleanly without touching stdin raw mode
+                if (raw === "\x03" || raw === "\x1b") {
+                    setActiveInputHandler(undefined);
+                    clearMenu();
+                    reject(new Error("Selection cancelled."));
+                    return;
+                }
+
+                // Up arrow (\x1b[A or \x1bOA) or 'k'
+                if (raw === "\x1b[A" || raw === "\x1bOA" || raw === "k") {
+                    cursorPos = Math.max(0, cursorPos - 1);
+                    renderMenu();
+                    return;
+                }
+
+                // Down arrow (\x1b[B or \x1bOB) or 'j'
+                if (raw === "\x1b[B" || raw === "\x1bOB" || raw === "j") {
+                    cursorPos = Math.min(selectableIndices.length - 1, cursorPos + 1);
+                    renderMenu();
+                    return;
+                }
+
+                // Enter confirms
+                if (raw === "\r" || raw === "\n") {
+                    const chosen = choices[selectableIndices[cursorPos]!] as {
+                        name: string;
+                        value: T;
+                    };
+                    setActiveInputHandler(undefined);
+                    clearMenu(
+                        "  " +
+                            chalk.hex("#6EE7B7")("✔ ") +
+                            this.softWhite(message) +
+                            " " +
+                            this.cosmosAccent(chosen.name),
+                    );
+                    resolve(chosen.value);
+                }
+            };
+
+            setActiveInputHandler(onData);
+            renderMenu();
+        });
+    }
+
     // Creates and starts a processing spinner
     
     static startSpinner(): Ora {

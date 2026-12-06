@@ -1,5 +1,6 @@
-import { password, select, Separator } from "@inquirer/prompts";
+import { password, Separator } from "@inquirer/prompts";
 import { resumeRawInput, suspendRawInput } from "./TerminalState";
+import { AgentUI } from "./AgentUI";
 import { ModelCatalog } from "../providers/ModelCatalog";
 import { providerDisplayName } from "../providers/ProviderFactory";
 import type { ProviderManager } from "../providers/ProviderManager";
@@ -142,17 +143,12 @@ export class ProviderCommands {
         this.choose =
             deps.choose ??
             (async (message, choices) => {
-                suspendRawInput();
-                try {
-                    return await select({
-                        message,
-                        choices,
-                        loop: false,
-                        pageSize: 18,
-                    });
-                } finally {
-                    resumeRawInput();
-                }
+                const normalized = choices.map((choice) =>
+                    "value" in choice
+                        ? choice
+                        : { separator: choice.separator },
+                );
+                return AgentUI.selectOption(message, normalized);
             });
     }
 

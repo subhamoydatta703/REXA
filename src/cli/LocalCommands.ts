@@ -1,5 +1,4 @@
-import { select, confirm } from "@inquirer/prompts";
-import { resumeRawInput, suspendRawInput } from "./TerminalState";
+import { AgentUI } from "./AgentUI";
 import type { Agent } from "../agent/Agent";
 import type { AgentMode } from "../agent/AgentMode";
 import type { CheckpointStore } from "../tools/CheckpointStore";
@@ -19,29 +18,16 @@ export class LocalCommands {
             "listSessions" | "resumeSession" | "newSession" | "compactSession"
         >,
         private checkpoints: CheckpointStore,
-        private choose = async (sessions: { id: string; label: string }[]) => {
-            suspendRawInput();
-            try {
-                return await select({
-                    message: "Choose a saved conversation",
-                    choices: sessions.map((s) => ({ name: s.label, value: s.id })),
-                });
-            } finally {
-                resumeRawInput();
-            }
-        },
-        private approveUndo = async () => {
-            suspendRawInput();
-            try {
-                return await confirm({
-                    message:
-                        "Restore the latest checkpoint? Conflicting user edits will be preserved.",
-                    default: false,
-                });
-            } finally {
-                resumeRawInput();
-            }
-        },
+        private choose = async (sessions: { id: string; label: string }[]) =>
+            AgentUI.selectOption(
+                "Choose a saved conversation",
+                sessions.map((s) => ({ name: s.label, value: s.id })),
+            ),
+        private approveUndo = async () =>
+            AgentUI.selectOption("Restore the latest checkpoint? Conflicting user edits will be preserved.", [
+                { name: "No, cancel", value: false },
+                { name: "Yes, restore checkpoint", value: true },
+            ]),
         private evaluations?: EvaluationCommands,
         private providerCommands?: ProviderCommands,
     ) {}
