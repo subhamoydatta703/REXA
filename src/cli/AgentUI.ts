@@ -246,12 +246,7 @@ export class AgentUI {
         console.log("");
         this.displayHeader(mode);
         console.log(
-            "  " +
-                this.muted(
-                    `${providerDisplayName(this.activeSettings.provider)} · ${this.formatResponseModelTag()}`,
-                ) +
-                this.subtle("   ·   ") +
-                this.muted("/model  /provider  /reasoning  /help"),
+            "  " + this.muted("/model  /provider  /reasoning  /help"),
         );
         console.log("");
         console.log(
@@ -309,7 +304,7 @@ export class AgentUI {
                 const modeBadge = mode === "act"
                     ? chalk.hex("#6EE7B7")("ACT")
                     : chalk.hex("#FCD34D")("PLAN");
-                const modelInfo = ` ${this.formatResponseModelTag()} `;
+                const modelInfo = ` ${providerDisplayName(this.activeSettings.provider)} · ${this.activeSettings.model} · ${this.activeSettings.reasoning} `;
                 const labelRaw = ` ${mode.toUpperCase()} ·${modelInfo}`;
                 const labelText = this.truncateToWidth(labelRaw, Math.max(0, innerWidth - 6));
                 const styledLabel = labelText === labelRaw
