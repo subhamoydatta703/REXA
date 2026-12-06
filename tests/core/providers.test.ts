@@ -12,7 +12,11 @@ import {
 import { Agent } from "../../src/agent/Agent";
 import { ToolRegistry } from "../../src/tools/ToolRegistry";
 import { z } from "zod";
-import { recoverInterruptedMessages } from "../../src/sessions/SessionRecovery";
+import {
+    prepareMessagesForSelection,
+    recoverInterruptedMessages,
+} from "../../src/sessions/SessionRecovery";
+import { ContextManager } from "../../src/sessions/ContextManager";
 import { SessionStore } from "../../src/sessions/SessionStore";
 import { GeminiProvider } from "../../src/providers/gemini/GeminiProvider";
 import { OpenAIProvider } from "../../src/providers/openai/OpenAIProvider";
@@ -1465,6 +1469,7 @@ test("Phase 5 ProviderCommands handles interactive and direct /provider, /model 
                 id: "1",
                 mode: "act",
                 previousStatus: "idle",
+                providerSelection: undefined,
             }),
             newSession: async () => "2",
             compactSession: async () => "compacted",
@@ -1560,4 +1565,222 @@ test("Phase 5 ProviderCommands handles fixed thinking, persistence failure, non-
             { remembered: {} },
         ),
     ).toThrow("reasoning");
+});
+
+test("Phase 6 cross-provider handoff strips incompatible native blocks across Gemini, OpenAI, and Anthropic without losing tool-call pairs", () => {
+    const geminiTurn = assistantMessage(
+        geminiResponse(repeatedCalls, "Checking files", DEFAULT_GEMINI_MODEL),
+    );
+    // Simulate an interrupted turn where only the second call returned a result
+    const interruptedHistory = [
+        { role: "user" as const, content: "Inspect a.ts and b.ts" },
+        geminiTurn,
+        toolResultMessage(geminiTurn.toolCalls![1]!, { content: "B" }),
+    ];
+
+    // 1. Gemini -> OpenAI: closes missing call ID AND strips Gemini native signature parts
+    const forOpenAI = prepareMessagesForSelection(interruptedHistory, {
+        provider: "openai",
+        model: "gpt-6.2-sol",
+        reasoning: "high",
+    });
+    expect(forOpenAI.handedOff).toBe(true);
+    expect(forOpenAI.strippedNativeCount).toBe(1);
+    expect(forOpenAI.messages[1]?.native).toBeUndefined();
+    const openAIItems = openAIInputItems(forOpenAI.messages, "gpt-6.2-sol");
+    expect(openAIItems.some((item) => item.type === "function_call")).toBe(true);
+    expect(
+        openAIItems.filter((item) => item.type === "function_call_output"),
+    ).toHaveLength(2);
+
+    // 2. OpenAI -> Anthropic: strips OpenAI native items while keeping repeated tool calls intact
+    const withOpenAINative = [
+        ...forOpenAI.messages,
+        {
+            role: "model" as const,
+            content: "Next step",
+            toolCalls: [{ id: "call_o1", name: "read_file", params: { path: "c.ts" } }],
+            native: {
+                provider: "openai" as const,
+                model: "gpt-6.2-sol",
+                data: [{ type: "reasoning", id: "rs_1" }],
+            },
+        },
+        toolResultMessage(
+            { id: "call_o1", name: "read_file", params: { path: "c.ts" } },
+            { content: "C" },
+        ),
+    ];
+    const forAnthropic = prepareMessagesForSelection(withOpenAINative, {
+        provider: "anthropic",
+        model: "claude-sonnet-5-5",
+        reasoning: "max",
+    });
+    expect(forAnthropic.handedOff).toBe(true);
+    const claudeMsgs = anthropicMessages(
+        forAnthropic.messages,
+        "claude-sonnet-5-5",
+    );
+    expect(claudeMsgs.length).toBeGreaterThan(0);
+
+    // 3. Anthropic -> Gemini: strips Anthropic thinking/signature blocks and translates cleanly back to Gemini
+    const withClaudeNative = [
+        ...forAnthropic.messages,
+        {
+            role: "model" as const,
+            content: "Done",
+            native: {
+                provider: "anthropic" as const,
+                model: "claude-sonnet-5-5",
+                data: [
+                    { type: "thinking", thinking: "secret", signature: "sig-c" },
+                    { type: "text", text: "Done" },
+                ],
+            },
+        },
+    ];
+    const backToGemini = prepareMessagesForSelection(withClaudeNative, {
+        provider: "gemini",
+        model: DEFAULT_GEMINI_MODEL,
+        reasoning: "default",
+    });
+    expect(backToGemini.handedOff).toBe(true);
+    const geminiWire = geminiContents(backToGemini.messages, DEFAULT_GEMINI_MODEL);
+    expect(JSON.stringify(geminiWire)).not.toContain("sig-c");
+
+    // 4. Same provider & model preserves native continuation metadata untouched
+    const sameModel = prepareMessagesForSelection(
+        [
+            { role: "user", content: "hi" },
+            geminiTurn,
+            toolResultMessage(geminiTurn.toolCalls![0]!, { content: "A" }),
+            toolResultMessage(geminiTurn.toolCalls![1]!, { content: "B" }),
+        ],
+        {
+            provider: "gemini",
+            model: DEFAULT_GEMINI_MODEL,
+            reasoning: "default",
+        },
+    );
+    expect(sameModel.handedOff).toBe(false);
+    expect(sameModel.messages[1]?.native).toEqual(geminiTurn.native);
+});
+
+test("Phase 6 sessions persist providerSelection and switch boundaries, honor resume precedence, and inherit on /new", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "rexa-phase6-sessions-"));
+    try {
+        const store = new SessionStore(dir, path.join(dir, "sessions"));
+        let activeSettings = {
+            provider: "openai" as "gemini" | "openai" | "anthropic",
+            model: "gpt-6.2-sol",
+            reasoning: "high" as "default" | "high" | "max",
+        };
+        const agent = new Agent(
+            {
+                generate: async () => ({
+                    role: "assistant",
+                    text: `reply from ${activeSettings.provider}`,
+                }),
+            },
+            new ToolRegistry(),
+        );
+        agent.enableSessions(store);
+        agent.setProviderSettingsSource(() => activeSettings);
+
+        // /new inherits active valid selection
+        const sessionId = await agent.newSession();
+        expect(sessionId).toBeDefined();
+        await agent.run("first prompt", "act");
+
+        // Switch provider mid-conversation and run again
+        activeSettings = {
+            provider: "anthropic",
+            model: "claude-sonnet-5-5",
+            reasoning: "max",
+        };
+        await agent.run("second prompt", "act");
+
+        const saved = await store.load(sessionId!);
+        expect(saved.providerSelection).toEqual({
+            provider: "anthropic",
+            model: "claude-sonnet-5-5",
+            reasoning: "max",
+        });
+        expect(saved.selectionHistory?.map((b) => b.settings.provider)).toEqual([
+            "openai",
+            "anthropic",
+        ]);
+
+        // Resume returns saved providerSelection
+        const resumed = await agent.resumeSession(sessionId!);
+        expect(resumed.providerSelection).toEqual({
+            provider: "anthropic",
+            model: "claude-sonnet-5-5",
+            reasoning: "max",
+        });
+
+        // Startup precedence: CLI flags > resumed session > saved global defaults > Gemini default
+        expect(
+            resolveStartupSelection(
+                {},
+                {
+                    active: {
+                        provider: "gemini",
+                        model: DEFAULT_GEMINI_MODEL,
+                        reasoning: "low",
+                    },
+                    remembered: {},
+                },
+                new ModelCatalog(),
+                resumed.providerSelection,
+            ),
+        ).toEqual({
+            provider: "anthropic",
+            model: "claude-sonnet-5-5",
+            reasoning: "max",
+        });
+        expect(
+            resolveStartupSelection(
+                { provider: "openai", reasoning: "high" },
+                { remembered: {} },
+                new ModelCatalog(),
+                resumed.providerSelection,
+            ),
+        ).toEqual({
+            provider: "openai",
+            model: "gpt-6.2-sol",
+            reasoning: "high",
+        });
+
+        // Compaction strips native metadata before summarizing
+        let compactInput = "";
+        const compactor = new ContextManager(500, 1);
+        const compacted = await compactor.compact(
+            [
+                { role: "user", content: "old task" },
+                {
+                    role: "model",
+                    content: "old reply " + "y".repeat(600),
+                    native: {
+                        provider: "gemini",
+                        model: DEFAULT_GEMINI_MODEL,
+                        data: [{ thoughtSignature: "secret-sig-do-not-embed" }],
+                    },
+                },
+                { role: "user", content: "recent task" },
+            ],
+            {
+                generate: async (msgs) => {
+                    compactInput = msgs[0]?.content ?? "";
+                    return { role: "assistant", text: "concise summary" };
+                },
+            },
+        );
+        expect(compactInput).not.toContain("secret-sig-do-not-embed");
+        expect(compacted[0]?.content).toContain("concise summary");
+
+        await agent.closeSession();
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
 });

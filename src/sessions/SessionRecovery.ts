@@ -1,4 +1,43 @@
 import { toolResultMessage, type Message } from "../agent/Message";
+import type { ProviderSettings } from "../providers/ProviderSettings";
+
+export interface HandoffResult {
+    messages: Message[];
+    strippedNativeCount: number;
+    handedOff: boolean;
+}
+
+/**
+ * Prepare conversation history for a target provider/model.
+ * Recovers interrupted tool turns first, then removes incompatible provider-native
+ * continuation metadata while preserving readable text and complete tool-call/result pairs.
+ */
+export function prepareMessagesForSelection(
+    messages: Message[],
+    target: ProviderSettings,
+): HandoffResult {
+    const recovered = recoverInterruptedMessages(messages);
+    let strippedNativeCount = 0;
+    const prepared = recovered.map((message): Message => {
+        const native = message.native;
+        if (!native) {
+            return message;
+        }
+        const compatibleProvider = native.provider === target.provider;
+        const compatibleModel = !native.model || native.model === target.model;
+        if (compatibleProvider && compatibleModel) {
+            return message;
+        }
+        strippedNativeCount++;
+        const { native: _omitted, ...shared } = message;
+        return shared;
+    });
+    return {
+        messages: prepared,
+        strippedNativeCount,
+        handedOff: strippedNativeCount > 0,
+    };
+}
 
 /** Close missing tool results with explicit uncertainty; never execute calls on resume. */
 export function recoverInterruptedMessages(messages: Message[]): Message[] {

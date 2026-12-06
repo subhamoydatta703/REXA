@@ -276,6 +276,17 @@ async function main() {
             process.exit(0);
         }
 
+        const sessionStore = new SessionStore();
+        let resumedSelection:
+            | Awaited<ReturnType<SessionStore["load"]>>["providerSelection"]
+            | undefined;
+        if (options.continue || options.resume) {
+            const targetSession = options.resume
+                ? await sessionStore.load(options.resume)
+                : (await sessionStore.list())[0];
+            resumedSelection = targetSession?.providerSelection;
+        }
+
         const savedPreferences = await ConfigManager.getProviderPreferences();
         const activeSelection = resolveStartupSelection(
             {
@@ -285,6 +296,7 @@ async function main() {
             },
             savedPreferences,
             new ModelCatalog(),
+            resumedSelection,
         );
 
         await ConfigManager.ensureCliAuth();
@@ -352,7 +364,7 @@ async function main() {
             undefined,
             llm,
         );
-        const sessionStore = new SessionStore();
+        agent.setProviderSettingsSource(() => providerManager.getSettings());
         agent.enableSessions(sessionStore);
         agent.enableVerification(editor.ws);
         let initialMode: "plan" | "act" = "act";

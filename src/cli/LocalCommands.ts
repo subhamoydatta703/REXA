@@ -59,8 +59,12 @@ export class LocalCommands {
         switch (command?.toLowerCase()) {
             case "/continue": {
                 const session = await this.agent.resumeSession();
+                const selectionNote =
+                    await this.providerCommands?.restoreSessionSelection(
+                        session.providerSelection,
+                    );
                 return {
-                    text: `Resumed ${session.id}. Workspace state will be checked before further changes.`,
+                    text: `Resumed ${session.id}. Workspace state will be checked before further changes.${selectionNote ? `\n${selectionNote}` : ""}`,
                     mode: session.mode,
                 };
             }
@@ -79,7 +83,14 @@ export class LocalCommands {
                         })),
                     ));
                 const session = await this.agent.resumeSession(id);
-                return { text: `Resumed ${session.id}.`, mode: session.mode };
+                const selectionNote =
+                    await this.providerCommands?.restoreSessionSelection(
+                        session.providerSelection,
+                    );
+                return {
+                    text: `Resumed ${session.id}.${selectionNote ? `\n${selectionNote}` : ""}`,
+                    mode: session.mode,
+                };
             }
             case "/new":
                 permissions.clearGrants();

@@ -15,7 +15,11 @@ import type { LLMResponse } from "../providers/LLMResponse";
 import { researchContextMessage } from "./ResearchContext";
 import { ToolDispatcher } from "../tools/ToolDispatcher";
 import { SessionStore, type SessionRecord } from "../sessions/SessionStore";
-import { recoverInterruptedMessages } from "../sessions/SessionRecovery";
+import {
+    prepareMessagesForSelection,
+    recoverInterruptedMessages,
+} from "../sessions/SessionRecovery";
+import type { ProviderSettings } from "../providers/ProviderSettings";
 import { sanitizeStored } from "../utils/SanitizeStored";
 import { ContextManager } from "../sessions/ContextManager";
 import { EditConflictError } from "../tools/EditConflictError";
@@ -84,6 +88,11 @@ export class Agent {
     private verificationWorkspace?: Workspace;
     private verification?: VerificationWorkflow;
     private refreshVerification = false;
+    private getProviderSettings?: () => ProviderSettings;
+
+    setProviderSettingsSource(source: () => ProviderSettings) {
+        this.getProviderSettings = source;
+    }
 
     enableVerification(workspace: Workspace) {
         this.verificationWorkspace = workspace;
@@ -98,7 +107,9 @@ export class Agent {
         this.messages = [];
         this.verification = undefined;
         this.refreshVerification = false;
-        this.session = await this.sessionStore?.create();
+        this.session = await this.sessionStore?.create(
+            this.getProviderSettings?.(),
+        );
         if (this.session && this.sessionStore) {
             this.releaseSession = await this.sessionStore.claim(
                 this.session.id,
@@ -147,6 +158,7 @@ export class Agent {
             id: record.id,
             mode: record.mode,
             previousStatus,
+            providerSelection: record.providerSelection,
         };
     }
 
@@ -154,8 +166,9 @@ export class Agent {
         if (!this.sessionStore) {
             return;
         }
+        const activeSelection = this.getProviderSettings?.();
         if (!this.session) {
-            this.session = await this.sessionStore.create();
+            this.session = await this.sessionStore.create(activeSelection);
             this.releaseSession = await this.sessionStore.claim(
                 this.session.id,
             );
@@ -168,6 +181,24 @@ export class Agent {
         this.session.messages = this.messages;
         this.session.status = status;
         this.session.mode = mode;
+        if (activeSelection) {
+            this.session.providerSelection = structuredClone(activeSelection);
+            const history = this.session.selectionHistory ?? [];
+            const last = history.at(-1)?.settings;
+            if (
+                !last ||
+                last.provider !== activeSelection.provider ||
+                last.model !== activeSelection.model ||
+                last.reasoning !== activeSelection.reasoning
+            ) {
+                history.push({
+                    atMessageIndex: this.messages.length,
+                    timestamp: new Date().toISOString(),
+                    settings: structuredClone(activeSelection),
+                });
+                this.session.selectionHistory = history;
+            }
+        }
         if (this.verification) {
             this.session.verification = this.verification.snapshot();
         }
@@ -304,9 +335,14 @@ If there are any issues (e.g., redundant tools, hallucinated parameters, or a be
 Reply with JSON: { "isGood": boolean, "feedback": string }
 `;
 
+        const activeSelection = this.getProviderSettings?.();
+        const modelMessages = activeSelection
+            ? prepareMessagesForSelection(this.messages, activeSelection)
+                  .messages
+            : this.messages;
         const reflectionResponse = await this.llm.generate(
             [
-                ...this.messages,
+                ...modelMessages,
                 { role: "assistant", content: response.text || "" },
                 { role: "user", content: reflectionPrompt },
             ],
@@ -558,8 +594,15 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
                     await this.compactSession();
                 }
                 // Buffer model text until output validation; raw tokens must not reach the UI.
+                const activeSelection = this.getProviderSettings?.();
+                const modelMessages = activeSelection
+                    ? prepareMessagesForSelection(
+                          this.messages,
+                          activeSelection,
+                      ).messages
+                    : this.messages;
                 const response = await this.llm.generate(
-                    this.messages,
+                    modelMessages,
                     tools,
                     systemPrompt,
                     undefined,
