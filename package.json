@@ -82,6 +82,7 @@
         "typescript": "^5"
     },
     "dependencies": {
+        "@anthropic-ai/sdk": "^1.17.0",
         "@google/genai": "^2.15.0",
         "@inquirer/prompts": "^8.7.0",
         "@mozilla/readability": "^0.6.0",
@@ -100,6 +101,7 @@
         "linkedom": "^0.18.13",
         "marked": "^18.0.11",
         "marked-terminal": "^7.3.0",
+        "openai": "^7.71.0",
         "ora": "^9.4.1",
         "pg": "^8.23.0",
         "playwright": "^1.64.0",
