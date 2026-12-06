@@ -696,7 +696,7 @@ Environment variables take precedence over credentials stored in the local vault
 | `OPENAI_API_KEY` | OpenAI credential for provider configuration. Runtime adapter support is still pending. |
 | `ANTHROPIC_API_KEY` | Anthropic/Claude credential for provider configuration. Runtime adapter support is still pending. |
 | `GEMINI_GUARD_API_KEY` | Guardrail fallback when no explicit constructor key is supplied. Normal CLI startup passes the main Gemini key explicitly, which takes precedence. |
-| `GEMINI_STREAMING_API_KEY` | Key for the separate `GeminiStreaming.ts` helper, falling back to `GEMINI_API_KEY`; it does not select the active coding provider's key. |
+| `GEMINI_GUARD_API_KEY` | Optional fallback key for guardrails when no explicit provider is injected. |
 | `TVLY_API_KEY` | Optional Tavily search key for enhanced research queries. |
 | `TAVILY_API_KEY` | Alternate Tavily key variable; `TVLY_API_KEY` takes precedence when both are set. |
 | `BRIGHTDATA_API_KEY` | Bright Data account API token for LinkedIn personal profile extraction; overrides the saved token. Browser API connection credentials are not accepted. |
