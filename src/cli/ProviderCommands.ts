@@ -38,17 +38,25 @@ export function formatActiveProviderLine(settings: ProviderSettings): string {
     return `Provider: ${providerDisplayName(settings.provider)} | Model: ${settings.model} | Reasoning: ${settings.reasoning}`;
 }
 
-/** Shared startup flag + saved preference resolution using ModelCatalog validation. */
+/**
+ * Shared startup selection precedence:
+ * 1. Explicit startup CLI flags (--provider, --model, --reasoning)
+ * 2. Resumed session's saved provider selection (on --continue / --resume)
+ * 3. Saved global defaults (preferences.active)
+ * 4. First-run default (Gemini)
+ */
 export function resolveStartupSelection(
     flags: { provider?: string; model?: string; reasoning?: string },
     preferences: ProviderPreferences,
     catalog = new ModelCatalog(),
+    resumedSelection?: ProviderSettings,
 ): ProviderSettings {
-    const base: ProviderSettings = preferences.active ?? {
-        provider: "gemini",
-        model: DEFAULT_GEMINI_MODEL,
-        reasoning: "default",
-    };
+    const base: ProviderSettings = resumedSelection ??
+        preferences.active ?? {
+            provider: "gemini",
+            model: DEFAULT_GEMINI_MODEL,
+            reasoning: "default",
+        };
     const provider: ProviderId = flags.provider
         ? parseProviderId(flags.provider)
         : base.provider;
@@ -127,6 +135,32 @@ export class ProviderCommands {
         this.choose =
             deps.choose ??
             ((message, choices) => select({ message, choices }));
+    }
+
+    async restoreSessionSelection(
+        selection?: ProviderSettings,
+    ): Promise<string | null> {
+        if (!selection) {
+            return null;
+        }
+        const current = this.deps.providerManager.getSettings();
+        if (
+            current.provider === selection.provider &&
+            current.model === selection.model &&
+            current.reasoning === selection.reasoning
+        ) {
+            return null;
+        }
+        try {
+            const validated = this.catalog.validateSettings(selection);
+            const applied = await this.deps.providerManager.select(validated);
+            this.deps.onSettingsChanged?.(applied);
+            return `Restored session selection: ${formatActiveProviderLine(applied)}.`;
+        } catch (error) {
+            const reason =
+                error instanceof Error ? error.message : String(error);
+            return `Could not restore saved session selection (${formatActiveProviderLine(selection)}): ${reason} Staying on ${formatActiveProviderLine(current)}; cross-provider handoff will strip incompatible native metadata.`;
+        }
     }
 
     async handle(command: string, argument?: string): Promise<string | null> {

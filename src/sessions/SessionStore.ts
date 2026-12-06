@@ -20,6 +20,19 @@ import {
     verificationEvidenceSchema,
     type VerificationEvidence,
 } from "../verification/VerificationResults";
+import {
+    providerSettingsSchema,
+    type ProviderSettings,
+} from "../providers/ProviderSettings";
+
+export const selectionBoundarySchema = z
+    .object({
+        atMessageIndex: z.number().int().nonnegative(),
+        timestamp: z.string(),
+        settings: providerSettingsSchema,
+    })
+    .strict();
+export type SelectionBoundary = z.infer<typeof selectionBoundarySchema>;
 
 const recordSchema = z.object({
     version: z.literal(1),
@@ -30,6 +43,8 @@ const recordSchema = z.object({
     status: z.enum(["idle", "running", "complete", "interrupted"]),
     messages: z.array(z.union([messageSchema, legacyGeminiMessageSchema])),
     verification: verificationEvidenceSchema.optional(),
+    providerSelection: providerSettingsSchema.optional(),
+    selectionHistory: z.array(selectionBoundarySchema).optional(),
 });
 export interface SessionRecord {
     version: 1;
@@ -40,6 +55,8 @@ export interface SessionRecord {
     status: "idle" | "running" | "complete" | "interrupted";
     messages: Message[];
     verification?: VerificationEvidence;
+    providerSelection?: ProviderSettings;
+    selectionHistory?: SelectionBoundary[];
 }
 
 // Keep this export for callers using the original module path.
@@ -66,15 +83,30 @@ export class SessionStore {
         return acquireFileLease(this.filename(id) + ".lock");
     }
 
-    async create(): Promise<SessionRecord> {
+    async create(
+        providerSelection?: ProviderSettings,
+    ): Promise<SessionRecord> {
+        const now = new Date().toISOString();
         const record: SessionRecord = {
             version: 1,
             id: randomUUID(),
             workspace: this.workspace,
-            updatedAt: new Date().toISOString(),
+            updatedAt: now,
             mode: "act",
             status: "idle",
             messages: [],
+            ...(providerSelection
+                ? {
+                      providerSelection: structuredClone(providerSelection),
+                      selectionHistory: [
+                          {
+                              atMessageIndex: 0,
+                              timestamp: now,
+                              settings: structuredClone(providerSelection),
+                          },
+                      ],
+                  }
+                : {}),
         };
         await mkdir(this.directory, { recursive: true, mode: 0o700 });
         await writeFile(
