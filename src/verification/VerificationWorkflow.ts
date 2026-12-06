@@ -15,7 +15,7 @@ import {
 } from "./VerificationResults";
 
 export function mayModifyWorkspace(tool: Tool): boolean {
-    return tool.effect !== "read" && tool.effect !== "web";
+    return tool.effect === "edit" || tool.effect === "command";
 }
 
 /** Owns decisions for one task. It never writes tests or diagnoses source code itself. */
