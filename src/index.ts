@@ -2,7 +2,8 @@
 import { Command } from "commander";
 import { Agent } from "./agent/Agent";
 import { CLI } from "./cli/AgentCLI";
-import { GeminiProvider } from "./providers/gemini/GeminiProvider";
+import { AgentUI } from "./cli/AgentUI";
+import { ProviderManager } from "./providers/ProviderManager";
 import { codeTool, codingContextTool } from "./tools/CodingTools";
 import { defaultExecutionTools } from "./tools/executeTools";
 import { sandboxManager } from "./tools/ExecutionManager";
@@ -124,14 +125,6 @@ async function main() {
                     console.log(
                         `Saved provider: ${result.settings.provider}; model: ${result.settings.model}; reasoning: ${result.settings.reasoning}.`,
                     );
-                    if (
-                        result.settings.provider !== "gemini" ||
-                        result.settings.reasoning !== "default"
-                    ) {
-                        console.log(
-                            "These settings are saved, but this build does not yet have the required runtime adapter/settings support.",
-                        );
-                    }
                 }
             },
         );
@@ -269,33 +262,51 @@ async function main() {
             process.exit(0);
         }
 
-        const selection = (await ConfigManager.getProviderPreferences()).active;
-        if (selection) {
-            new ModelCatalog().validateSettings(selection);
-            if (selection.provider !== "gemini") {
-                throw new Error(
-                    `The ${selection.provider} runtime adapter is not available in this build. Your preferences are saved. Choose Gemini with rexa config set-provider gemini.`,
-                );
-            }
-            if (
-                selection.model !== DEFAULT_GEMINI_MODEL ||
-                selection.reasoning !== "default"
-            ) {
-                throw new Error(
-                    "This build cannot apply the saved Gemini model/reasoning override yet. Use rexa config set-provider gemini --reasoning default.",
-                );
-            }
-        }
+        const savedSelection = (await ConfigManager.getProviderPreferences())
+            .active;
+        const activeSelection = new ModelCatalog().validateSettings(
+            savedSelection ?? {
+                provider: "gemini",
+                model: DEFAULT_GEMINI_MODEL,
+                reasoning: "default",
+            },
+        );
+
         await ConfigManager.ensureCliAuth();
 
-        // Resolve the active Gemini credential; other runtime adapters are added later.
-        const apiKey = await ConfigManager.ensureApiKey();
-        process.env.GEMINI_API_KEY = apiKey;
+        // Resolve only the selected provider's credential; non-Gemini setups never prompt for a Gemini key.
+        const selectedApiKey =
+            activeSelection.provider === "gemini"
+                ? await ConfigManager.ensureApiKey()
+                : await ConfigManager.getProviderApiKey(
+                      activeSelection.provider,
+                  );
+        if (!selectedApiKey || !selectedApiKey.trim()) {
+            throw new Error(
+                `No API key configured for ${activeSelection.provider}. Run 'rexa config set-provider-key ${activeSelection.provider}' or set its environment variable.`,
+            );
+        }
+        if (activeSelection.provider === "gemini") {
+            process.env.GEMINI_API_KEY = selectedApiKey;
+        }
         await runOptionalApiSetup();
 
+        const providerManager = await ProviderManager.create(activeSelection, {
+            getApiKey: async (provider) =>
+                provider === activeSelection.provider
+                    ? selectedApiKey
+                    : ConfigManager.getProviderApiKey(provider),
+        });
+        AgentUI.setActiveProvider(activeSelection.provider);
+
         // Initialize Agent
-        const evaluations = new EvaluationTracker(new EvaluationStore());
-        const llm = evaluations.observeProvider(new GeminiProvider(apiKey));
+        const evaluations = new EvaluationTracker(
+            new EvaluationStore(),
+            undefined,
+            undefined,
+            () => providerManager.getSettings(),
+        );
+        const llm = evaluations.observeProvider(providerManager.getProvider());
         const toolRegistry = new ToolRegistry();
         setPermissions(await PermissionService.load());
         toolRegistry.registerTool(gitCommand);
@@ -315,7 +326,7 @@ async function main() {
             parseInt(options.maxSteps, 10),
             options.name,
             undefined,
-            apiKey,
+            llm,
         );
 
         const researchAgent = new ResearchAgent(
@@ -324,7 +335,7 @@ async function main() {
             parseInt(options.maxSteps, 10),
             "ResearchAgent",
             undefined,
-            apiKey,
+            llm,
         );
         const sessionStore = new SessionStore();
         agent.enableSessions(sessionStore);
@@ -333,16 +344,18 @@ async function main() {
         if (options.continue || options.resume)
             initialMode = (await agent.resumeSession(options.resume)).mode;
         const orchestrator = new Orchestrator(
-            new Supervisor(apiKey),
+            new Supervisor(llm),
             researchAgent,
             agent,
-            new InputGuardrails(apiKey),
+            new InputGuardrails(llm),
         );
 
         const cli = new CLI(
             {
                 run: (content, mode, callbacks) =>
-                    evaluations.run(orchestrator, content, mode, callbacks),
+                    providerManager.runWithTaskSnapshot(() =>
+                        evaluations.run(orchestrator, content, mode, callbacks),
+                    ),
             },
             new LocalCommands(
                 agent,

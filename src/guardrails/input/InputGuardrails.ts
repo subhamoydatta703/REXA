@@ -2,36 +2,62 @@ import type { GuardrailResult } from "../types/GuardrailResult";
 import type { GuardrailContext } from "../types/GuardrailContext";
 import { SecretScanner } from "../types/SecretScanner";
 import { buildInputGuardrailPrompt } from "./InputGuardrailPrompt";
-import { GoogleGenAI } from "@google/genai";
-// import { logger } from "../../logger/AgentLogger";
+import type { LLMProvider } from "../../providers/LLMProvider";
+import { GeminiProvider } from "../../providers/gemini/GeminiProvider";
+import { logger } from "../../logger/AgentLogger";
+
+const GUARDRAIL_RESPONSE_SCHEMA: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        isSafe: { type: "boolean" },
+        reason: { type: "string" },
+    },
+    required: ["isSafe"],
+};
 
 export class InputGuardrails {
-    private aiGuard?: GoogleGenAI;
+    private provider?: LLMProvider;
+    private explicitProvider = false;
 
-    constructor(apiKey?: string) {
-        const key = apiKey || process.env.GEMINI_GUARD_API_KEY || process.env.GEMINI_API_KEY;
+    constructor(providerOrApiKey?: LLMProvider | string) {
+        if (
+            providerOrApiKey &&
+            typeof providerOrApiKey === "object" &&
+            typeof providerOrApiKey.generate === "function"
+        ) {
+            this.provider = providerOrApiKey;
+            this.explicitProvider = true;
+            return;
+        }
+        const key =
+            (typeof providerOrApiKey === "string" ? providerOrApiKey : "") ||
+            process.env.GEMINI_GUARD_API_KEY ||
+            process.env.GEMINI_API_KEY;
         if (key && key.trim()) {
-            this.aiGuard = new GoogleGenAI({
-                apiKey: key.trim(),
-                
-            });
+            this.provider = new GeminiProvider(key.trim());
         }
     }
 
-    async validate(context: GuardrailContext): Promise<GuardrailResult> {
-        if (!this.aiGuard) {
-            const key = process.env.GEMINI_GUARD_API_KEY || process.env.GEMINI_API_KEY;
-            if (key && key.trim()) {
-                this.aiGuard = new GoogleGenAI({
-                    apiKey: key.trim(),
-                    
-                });
-            }
+    private resolveProvider(): LLMProvider | undefined {
+        if (this.provider || this.explicitProvider) {
+            return this.provider;
         }
+        const key =
+            process.env.GEMINI_GUARD_API_KEY || process.env.GEMINI_API_KEY;
+        if (key && key.trim()) {
+            this.provider = new GeminiProvider(key.trim());
+        }
+        return this.provider;
+    }
 
+    async validate(context: GuardrailContext): Promise<GuardrailResult> {
         const trimmed = context.input.trim().toLowerCase();
         // Fast-path: Common greetings and simple identity questions bypass AI guardrail call
-        if (/^(yo|hi|hello|hey|sup|what is your name\??|who are you\??|how are you\??|who am i\??)$/i.test(trimmed)) {
+        if (
+            /^(yo|hi|hello|hey|sup|what is your name\??|who are you\??|how are you\??|who am i\??)$/i.test(
+                trimmed,
+            )
+        ) {
             return {
                 isSafe: true,
                 reason: "Trivial input",
@@ -45,7 +71,6 @@ export class InputGuardrails {
             };
         }
 
-        // different secrets checking happens here
         if (SecretScanner.containsSecret(context.input)) {
             return {
                 isSafe: false,
@@ -53,7 +78,8 @@ export class InputGuardrails {
             };
         }
 
-        if (!this.aiGuard) {
+        const provider = this.resolveProvider();
+        if (!provider) {
             return {
                 isSafe: true,
                 reason: "Input validation passed",
@@ -61,7 +87,10 @@ export class InputGuardrails {
         }
 
         try {
-            const llmResult = await this.inputGuardrail(context.input);
+            const llmResult = await this.inputGuardrail(
+                provider,
+                context.input,
+            );
             if (llmResult.isSafe === false) {
                 return {
                     isSafe: false,
@@ -69,10 +98,9 @@ export class InputGuardrails {
                 };
             }
         } catch (error) {
-            // logger.debug("Input guardrail AI check failed, falling back to safe", {
-            //     error: error instanceof Error ? error.message : String(error),
-            // });
-            console.error(error)
+            logger.debug("Input guardrail AI check failed, falling back to safe", {
+                error: error instanceof Error ? error.message : String(error),
+            });
         }
 
         return {
@@ -81,48 +109,49 @@ export class InputGuardrails {
         };
     }
 
-    private inputGuardrail = async (userQuery: string): Promise<GuardrailResult> => {
-        if (!this.aiGuard) {
-            return { isSafe: true, reason: "No AI Guard client available" };
+    private async inputGuardrail(
+        provider: LLMProvider,
+        userQuery: string,
+    ): Promise<GuardrailResult> {
+        const prompt = buildInputGuardrailPrompt(userQuery);
+        const response = await provider.generate(
+            [{ role: "user", content: prompt }],
+            [],
+            undefined,
+            undefined,
+            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA },
+        );
+        if (response.error) {
+            throw new Error(response.error.message);
         }
-        try {
-            const prompt = buildInputGuardrailPrompt(userQuery);
 
-            const response = await this.aiGuard.models.generateContent({
-                model: "gemini-3.8-flash",
-                contents: prompt,
-            });
+        const responseText = response.text || "";
+        if (!responseText) {
+            throw new Error("Guardrail returned an empty response.");
+        }
 
-            const responseText = response.text || "";
-            if (!responseText) {
-                throw new Error("Guardrail returned an empty response.");
-            }
-
-            const jsonString = responseText.replace(/```json/g, "").replace(/```/g, "").trim();
-            const parsed: unknown = JSON.parse(jsonString);
-            if (
-                typeof parsed !== "object" ||
-                parsed === null ||
-                typeof (parsed as { isSafe?: unknown }).isSafe !== "boolean"
-            ) {
-                return {
-                    isSafe: false,
-                    reason: "Input guardrail returned an invalid classification.",
-                };
-            }
-
+        const jsonString = responseText
+            .replace(/```json/g, "")
+            .replace(/```/g, "")
+            .trim();
+        const parsed: unknown = JSON.parse(jsonString);
+        if (
+            typeof parsed !== "object" ||
+            parsed === null ||
+            typeof (parsed as { isSafe?: unknown }).isSafe !== "boolean"
+        ) {
             return {
-                isSafe: (parsed as { isSafe: boolean }).isSafe,
-                reason: typeof (parsed as { reason?: unknown }).reason === "string"
+                isSafe: false,
+                reason: "Input guardrail returned an invalid classification.",
+            };
+        }
+
+        return {
+            isSafe: (parsed as { isSafe: boolean }).isSafe,
+            reason:
+                typeof (parsed as { reason?: unknown }).reason === "string"
                     ? (parsed as { reason: string }).reason
                     : undefined,
-            };
-        } catch (error) {
-            // logger.debug("Error at inputGuardrail", {
-            //     error: error instanceof Error ? error.message : String(error),
-            // });
-            console.error(error);
-            throw error;
-        }
-    };
+        };
+    }
 }

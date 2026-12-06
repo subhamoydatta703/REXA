@@ -386,7 +386,6 @@ test("CLI saves and displays provider settings, preserves legacy commands, and r
         ]);
         expect(selected.exit).toBe(0);
         expect(selected.stdout).toContain("Saved provider: openai");
-        expect(selected.stdout).toContain("does not yet have");
         const shown = await run(["config", "show-provider"]);
         expect(shown.exit).toBe(0);
         expect(JSON.parse(shown.stdout).active).toEqual({
@@ -394,9 +393,6 @@ test("CLI saves and displays provider settings, preserves legacy commands, and r
             model: "gpt-5",
             reasoning: "high",
         });
-        const startup = await run([]);
-        expect(startup.exit).toBe(1);
-        expect(startup.stderr).toContain("runtime adapter is not available");
         expect((await run(["config", "set-provider-key", "openai"])).exit).toBe(
             1,
         );
