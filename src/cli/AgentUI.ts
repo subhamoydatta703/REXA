@@ -385,9 +385,18 @@ export class AgentUI {
                 }
                 if (key.name === "return" || key.name === "enter") {
                     cleanup();
-                    // Leave the completed composer intact and start the agent
-                    // activity on a clean line directly beneath it.
-                    stdout.write("\x1b[1B\r\n");
+                    // Collapse the input box into a clean submitted prompt line so
+                    // only one active composer box appears at a time.
+                    erasePreviousComposer();
+                    if (value.trim()) {
+                        const submittedLines = value.split("\n");
+                        for (const [index, line] of submittedLines.entries()) {
+                            const prefix = index === 0
+                                ? this.cosmosAccent("  ❯ ")
+                                : "    ";
+                            stdout.write(`${prefix}${this.softWhite(line)}\n`);
+                        }
+                    }
                     resolve({ value, mode });
                     return;
                 }
