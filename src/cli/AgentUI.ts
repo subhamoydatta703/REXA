@@ -17,11 +17,12 @@ import packageJson from "../../package.json";
 
 export class AgentUI {
     
-    // Calm, low-glare palette: soft ice-blue accent on neutral slate grays.
-    private static theme = gradient(["#7DD3FC", "#CBD5E1"]);
-    private static accentTheme = gradient(["#7DD3FC", "#BAE6FD"]);
-    private static readonly muted = chalk.hex("#64748B");
-    private static readonly subtle = chalk.hex("#475569");
+    // Calm Starlight Cosmos palette: velvety nebula blues & soft lavender on deep space slate.
+    private static theme = gradient(["#93C5FD", "#A5B4FC", "#C4B5FD"]);
+    private static accentTheme = gradient(["#93C5FD", "#C4B5FD"]);
+    private static readonly cosmosAccent = chalk.hex("#A5B4FC");
+    private static readonly muted = chalk.hex("#7E8AA8");
+    private static readonly subtle = chalk.hex("#4C5574");
     private static readonly softWhite = chalk.hex("#E2E8F0");
     static readonly packageVersion = packageJson.version;
     private static readonly displayVersion = `v${packageJson.version.split(".")[0] || "3"}`;
@@ -160,7 +161,7 @@ export class AgentUI {
             "  " +
             this.softWhite.bold(`REXA ${this.displayVersion}`) +
             this.subtle(" · ") +
-            chalk.hex("#7DD3FC")("COSMOS") +
+            this.cosmosAccent("COSMOS") +
             this.subtle("   │   ") +
             modeLabel("plan") +
             this.subtle(" / ") +
@@ -251,7 +252,7 @@ export class AgentUI {
         console.log("");
         console.log(
             "  " +
-                chalk.hex("#7DD3FC")("❯ ") +
+                this.cosmosAccent("❯ ") +
                 this.muted("Yo, it's me... ") +
                 this.softWhite("REXA") +
                 this.muted(". What's the plan?"),
@@ -319,7 +320,7 @@ export class AgentUI {
                 const bottom = borderColor(`╰${"─".repeat(innerWidth)}╯`);
                 const rows = contentLines.map((line, index) => {
                     const prefix = index === 0
-                        ? chalk.hex("#7DD3FC")(" ❯ ")
+                        ? this.cosmosAccent(" ❯ ")
                         : "   ";
                     const padding = " ".repeat(Math.max(0, textWidth - this.visibleLength(line)));
                     return borderColor("│") + prefix + line + padding + borderColor("│");
