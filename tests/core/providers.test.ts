@@ -1,5 +1,8 @@
 import { expect, mock, test } from "bun:test";
-import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import packageJson from "../../package.json";
+import { DebuggingAgent } from "../../src/agent/DebuggingAgent";
+import { verificationReport } from "../../src/verification/VerificationResults";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { GenerateContentResponse, type Part } from "@google/genai";
@@ -1782,5 +1785,255 @@ test("Phase 6 sessions persist providerSelection and switch boundaries, honor re
         await agent.closeSession();
     } finally {
         await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("Phase 7 keeps three verification files, aligns v3 version, and runs connected auth test-fail-repair-retest across Gemini, OpenAI, and Anthropic", async () => {
+    const verificationFiles = (
+        await readdir(path.resolve(import.meta.dir, "../../src/verification"))
+    ).sort();
+    expect(verificationFiles).toEqual([
+        "VerificationResults.ts",
+        "VerificationRunner.ts",
+        "VerificationWorkflow.ts",
+    ]);
+    expect(packageJson.version).toBe("3.0.0");
+    expect(AgentUI.packageVersion).toBe(packageJson.version);
+    expect(
+        AgentUI.formatResponseModelTag({
+            provider: "openai",
+            model: "gpt-6.2-sol",
+            reasoning: "high",
+        }),
+    ).toBe("gpt-6.2-sol (high)");
+    expect(
+        AgentUI.formatResponseModelTag({
+            provider: "gemini",
+            model: DEFAULT_GEMINI_MODEL,
+            reasoning: "default",
+        }),
+    ).toBe(DEFAULT_GEMINI_MODEL);
+
+    const makeAuthSubmission = (phase: "prepare" | "repair") => ({
+        coverage: [
+            {
+                behavior: "unauthenticated request returns 401",
+                testFiles: ["auth.test.ts"],
+                checkNames: ["auth-test"],
+            },
+        ],
+        checks: [
+            {
+                name: "auth-test",
+                command: "bun",
+                args: ["test", "auth.test.ts"],
+                directory: ".",
+                timeoutMs: 10000,
+            },
+        ],
+        findings:
+            phase === "repair"
+                ? [
+                      {
+                          explanation:
+                              "Middleware allowed requests without a token and returned 200 instead of 401.",
+                          files: ["auth.ts"],
+                          evidence: "Expected 401; received 200 at auth.test.ts:4",
+                          changes: "Returned 401 when authorization header is missing.",
+                      },
+                  ]
+                : [],
+        testChangesReason: "",
+        blockedReason: "",
+    });
+
+    const createAdapterForPhase = (
+        providerId: "gemini" | "openai" | "anthropic",
+    ) => {
+        let turn = 0;
+        if (providerId === "gemini") {
+            return new GeminiProvider("k", {
+                models: {
+                    generateContentStream: (async () => {
+                        turn++;
+                        const phase = turn === 1 ? "prepare" : "repair";
+                        const args = makeAuthSubmission(phase);
+                        return (async function* () {
+                            yield {
+                                text: "",
+                                candidates: [
+                                    {
+                                        content: {
+                                            parts: [
+                                                {
+                                                    functionCall: {
+                                                        id: `gem-${turn}`,
+                                                        name: "submit_debugging",
+                                                        args,
+                                                    },
+                                                },
+                                            ],
+                                        },
+                                    },
+                                ],
+                            };
+                        })();
+                    }) as never,
+                },
+            });
+        }
+        if (providerId === "openai") {
+            return new OpenAIProvider("k", {
+                responses: {
+                    create: async () => {
+                        turn++;
+                        const phase = turn === 1 ? "prepare" : "repair";
+                        const json = JSON.stringify(makeAuthSubmission(phase));
+                        return (async function* () {
+                            yield {
+                                type: "response.output_item.added",
+                                item: {
+                                    id: `fc_${turn}`,
+                                    type: "function_call",
+                                    call_id: `oai-${turn}`,
+                                    name: "submit_debugging",
+                                    arguments: "",
+                                },
+                            };
+                            yield {
+                                type: "response.function_call_arguments.delta",
+                                item_id: `fc_${turn}`,
+                                delta: json,
+                            };
+                            yield {
+                                type: "response.function_call_arguments.done",
+                                item_id: `fc_${turn}`,
+                                arguments: json,
+                            };
+                        })();
+                    },
+                },
+            });
+        }
+        return new AnthropicProvider("k", {
+            messages: {
+                create: async () => {
+                    turn++;
+                    const phase = turn === 1 ? "prepare" : "repair";
+                    const json = JSON.stringify(makeAuthSubmission(phase));
+                    return (async function* () {
+                        yield {
+                            type: "content_block_start",
+                            index: 0,
+                            content_block: {
+                                type: "tool_use",
+                                id: `ant-${turn}`,
+                                name: "submit_debugging",
+                                input: {},
+                            },
+                        };
+                        yield {
+                            type: "content_block_delta",
+                            index: 0,
+                            delta: {
+                                type: "input_json_delta",
+                                partial_json: json,
+                            },
+                        };
+                        yield { type: "content_block_stop", index: 0 };
+                    })();
+                },
+            },
+        });
+    };
+
+    for (const providerId of ["gemini", "openai", "anthropic"] as const) {
+        const adapter = createAdapterForPhase(providerId);
+        const debuggerAgent = new DebuggingAgent(
+            adapter,
+            new ToolRegistry(),
+            {
+                context: {},
+                onToolResult: async () => {},
+                onMessage: async () => {},
+            },
+            5,
+        );
+        const prepared = await debuggerAgent.execute({
+            phase: "prepare",
+            userRequest: "Reject unauthenticated requests with 401",
+            implementationSummary: "Added auth middleware",
+            evidence: {
+                source: "fixture",
+                notices: [],
+                baseline: [],
+                runs: [],
+                changedFiles: ["auth.ts"],
+                repairRounds: 0,
+                pendingProcesses: [],
+                dirty: true,
+                stage: "preparing_tests",
+            },
+        });
+        expect(prepared.checks[0]?.name).toBe("auth-test");
+        expect(prepared.coverage[0]?.testFiles).toEqual(["auth.test.ts"]);
+
+        // Simulate real 401 vs 200 failure fed into repair phase
+        const repaired = await debuggerAgent.execute({
+            phase: "repair",
+            userRequest: "Reject unauthenticated requests with 401",
+            implementationSummary: "Added auth middleware",
+            evidence: {
+                source: "fixture",
+                notices: [],
+                baseline: [],
+                runs: [
+                    [
+                        {
+                            check: prepared.checks[0]!,
+                            status: "failed",
+                            exitCode: 1,
+                            stdout: "",
+                            stderr: "Expected 401; received 200",
+                            durationMs: 12,
+                            locations: ["auth.test.ts:4"],
+                        },
+                    ],
+                ],
+                changedFiles: ["auth.ts", "auth.test.ts"],
+                repairRounds: 0,
+                pendingProcesses: [],
+                dirty: true,
+                stage: "investigating",
+            },
+        });
+        expect(repaired.findings[0]?.evidence).toContain("401");
+        expect(repaired.testChangesReason).toBe("");
+        const report = verificationReport({
+            source: "fixture",
+            notices: [],
+            baseline: [],
+            runs: [
+                [
+                    {
+                        check: prepared.checks[0]!,
+                        status: "passed",
+                        exitCode: 0,
+                        stdout: "1 pass",
+                        stderr: "",
+                        durationMs: 10,
+                    },
+                ],
+            ],
+            changedFiles: ["auth.ts", "auth.test.ts"],
+            repairRounds: 1,
+            pendingProcesses: [],
+            dirty: false,
+            stage: "completed",
+            coverage: repaired.coverage,
+            findings: repaired.findings,
+        });
+        expect(report).toContain("Stage: completed");
+        expect(report).toContain("auth-test: passed");
     }
 });

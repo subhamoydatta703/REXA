@@ -39,14 +39,15 @@ import { EvaluationCommands } from "./evaluation/EvaluationCommands";
 
 import { password } from "@inquirer/prompts";
 import chalk from "chalk";
+import packageJson from "../package.json";
 
 async function main() {
     const program = new Command();
 
     program
         .name("rexa")
-        .description("REXA AI Agent CLI")
-        .version("2.0.0")
+        .description("REXA COSMOS · v3 — Multi-Model Autonomous Engine")
+        .version(packageJson.version)
         .enablePositionalOptions()
         .option(
             "--continue",

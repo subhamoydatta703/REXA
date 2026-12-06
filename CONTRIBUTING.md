@@ -84,7 +84,7 @@ Before submitting pull requests, familiarize yourself with REXA's core subsystem
   - `LocalCommands.ts`: Handles sessions, compaction, diffs, undo, permission display, and owned processes. Provider/model/reasoning commands are planned, not present.
   - `OptionalApiSetup.ts`: Explains optional Tavily/Bright Data setup, accepts only uppercase Y/N, and opens masked key input after Y.
 
-See [DEVELOPMENT.md](./DEVELOPMENT.md) for lifecycle rules, readability conventions, and the [current provider boundary](./DEVELOPMENT.md#current-provider-boundary-and-planned-cosmos-work). Current runtime provider support is Gemini. Phase 1 adds shared messages/tool-call IDs and a capability catalog; OpenAI/Anthropic adapters and Cosmos selection controls remain future implementation work.
+See [DEVELOPMENT.md](./DEVELOPMENT.md) for lifecycle rules, readability conventions, and the [REXA Cosmos v3 architecture](./DEVELOPMENT.md#current-provider-boundary-and-rexa-cosmos-v3-architecture). REXA Cosmos v3 supports Gemini, OpenAI (Responses API), and Anthropic (Messages API) through the shared `LLMProvider` interface, `ProviderManager`, `/provider`, grouped `/model`, `/reasoning`, and cross-provider session handoff.
 
 Put provider-specific code under `src/providers/gemini/`, `openai/`, or `claude/`; keep shared settings and catalog code in `src/providers/`. Shared agent and session messages must not import an SDK's message types. Preserve call IDs and provider-native signatures, and cover repeated tool names and older transcripts when changing the protocol. Catalog entries need official capability sources and review dates; do not infer effort support or account access from a model name alone.
 

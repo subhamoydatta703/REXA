@@ -117,9 +117,15 @@ The runner defaults each check to 60 seconds and accepts at most 300 seconds, sh
 
 Snapshots execute repository discovery on the host before test dispatch. Missing host ripgrep can therefore make a Docker verification check `unavailable` before any container command runs. Initial and final snapshot failures preserve sanitized, bounded underlying diagnostics. Do not treat `unavailable` as an assertion failure or fix it by weakening permissions. There is no `execute` permission effect: command tools use `command`.
 
-## Current provider boundary and planned Cosmos work
+## Current provider boundary and REXA Cosmos v3 architecture
 
-Startup currently requires REXA account authentication and a Gemini key, then constructs `GeminiProvider`, a Google-backed supervisor, and Google-backed guardrails. The main adapter hardcodes its model. `GeminiConfig.ts` and `GeminiStreaming.ts` do not provide active CLI model or reasoning selection.
+REXA Cosmos v3 (`3.0.0`) completes Phases 1–7 of the multi-provider architecture. Startup resolves the active selection with documented precedence (`--provider`/`--model`/`--reasoning` CLI flags → resumed session's `providerSelection` → saved global defaults → Gemini default), validates it through `ModelCatalog`, resolves only that provider's API key, and constructs a `ProviderManager` locking an immutable task snapshot via `runWithTaskSnapshot()`.
+
+- **Adapters (`src/providers/`):** `GeminiProvider` (configurable model & `ThinkingLevel`), `OpenAIProvider` (Responses API), and `AnthropicProvider` (Messages API) all share `ProviderRuntime.ts` (normalized errors, secret redaction, bounded transient retries, strict JSON argument parsing, model discovery).
+- **Whole-app routing:** `Supervisor`, `InputGuardrails`, `OutputGuardrails`, `Agent`, `ResearchAgent`, `DebuggingAgent`, reflection, and compaction all route through the active `LLMProvider` facade; OpenAI-only and Anthropic-only runs make zero Google API calls. `GeminiStreaming.ts` has zero active callers.
+- **Controls & UI:** `ProviderCommands.ts` handles `/provider`, grouped `/model` (across Gemini, OpenAI, and Anthropic with a reasoning submenu), and `/reasoning`. `AgentUI.ts` renders the `REXA COSMOS · v3` banner, live composer status borders, and response model tags.
+- **Sessions & handoff:** `SessionStore.ts` persists optional `providerSelection` and `selectionHistory` boundaries while keeping v1 Gemini transcripts readable. `prepareMessagesForSelection()` in `SessionRecovery.ts` recovers interrupted tool turns and strips incompatible `native` continuation metadata before cross-provider or cross-model handoff.
+- **Evaluation:** `src/evaluation/` includes H1 history/comparison (`EvaluationRecord`, `EvaluationStore`, `EvaluationTracker`, `EvaluationCommands`) and H2 chronological redacted export (`EvidenceExporter.ts`, `/evaluation-export`).
 
 Cosmos Phase 1 removes Google types from `Message.ts` and `LLMResponse.ts`. Shared messages contain text, `toolCalls`, `toolResults`, and optional provider-tagged `native` continuation data. Each call has an ID, name, and parameters; each result has `callId`, name, and output. Main, research, debugging, recovery, and compaction paths use this format. `assistantMessage()` validates calls before dispatch and `toolResultMessage()` retains their identity.
 

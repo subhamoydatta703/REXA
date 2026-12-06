@@ -13,13 +13,15 @@ import type { AgentMode, PromptInput } from "../agent/AgentMode";
 import type { ProviderId, ProviderSettings } from "../providers/ProviderSettings";
 import { providerDisplayName } from "../providers/ProviderFactory";
 import { DEFAULT_GEMINI_MODEL } from "../providers/gemini/GeminiProtocol";
+import packageJson from "../../package.json";
 
 export class AgentUI {
     
-    private static theme = gradient(["#f9f908", "#A1A1AA", "#52525B"]);
+    private static theme = gradient(["#f9f908", "#38BDF8", "#818CF8"]);
     
-    private static accentTheme = gradient(["#ffff09ff","#ffff09ff"]);
-    private static readonly version = "v2.0.0";
+    private static accentTheme = gradient(["#ffff09ff", "#38BDF8"]);
+    static readonly packageVersion = packageJson.version;
+    private static readonly displayVersion = `v${packageJson.version.split(".")[0] || "3"}`;
     private static activeProvider: ProviderId = "gemini";
     private static activeSettings: ProviderSettings = {
         provider: "gemini",
@@ -116,11 +118,18 @@ export class AgentUI {
         return chunks;
     }
 
+    static formatResponseModelTag(settings: ProviderSettings = this.activeSettings): string {
+        return settings.reasoning === "default"
+            ? settings.model
+            : `${settings.model} (${settings.reasoning})`;
+    }
+
     private static printResponseHeader(): void {
         console.log("");
         const now = new Date();
         const time = chalk.gray(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
-        console.log("  " + this.accentTheme("rexa") + chalk.gray(" · ") + time);
+        const modelTag = chalk.cyan(this.formatResponseModelTag());
+        console.log("  " + this.accentTheme("rexa") + chalk.gray(" · ") + modelTag + chalk.gray(" · ") + time);
         console.log("");
     }
 
@@ -136,11 +145,10 @@ export class AgentUI {
     }
 
     private static displayHeader(mode: AgentMode = "act"): void {
-        const label = "REXA CLI";
-        const version = this.version;
-        const tag = "Autonomous Agent Harness";
+        const label = `REXA COSMOS · ${this.displayVersion}`;
+        const tag = "Multi-Model Autonomous Engine";
         const toggle = "[PLAN] ↹ ACT  · Tab switches";
-        const content = `${label}  ${version}  |  ${tag}  |  ${toggle}`;
+        const content = `${label}  |  ${tag}  |  ${toggle}`;
         const width = content.length + 4;
 
         const modeLabel = (target: AgentMode) => target === mode
@@ -149,7 +157,7 @@ export class AgentUI {
         const headerLine =
             chalk.gray("│  ") +
             chalk.bold.white(label) +
-            chalk.gray(`  ${version}  |  `) +
+            chalk.gray("  |  ") +
             chalk.bold.yellow(tag) +
             chalk.gray("  |  ") +
             modeLabel("plan") +
@@ -163,16 +171,15 @@ export class AgentUI {
     }
 
     private static updateHeaderMode(mode: AgentMode, composerContentRows: number = 0): void {
-        const label = "REXA CLI";
-        const version = this.version;
-        const tag = "Autonomous Agent Harness";
+        const label = `REXA COSMOS · ${this.displayVersion}`;
+        const tag = "Multi-Model Autonomous Engine";
         const modeLabel = (target: AgentMode) => target === mode
             ? chalk.cyan.bold(`[${target.toUpperCase()}]`)
             : target.toUpperCase();
         const headerLine =
             chalk.gray("│  ") +
             chalk.bold.white(label) +
-            chalk.gray(`  ${version}  |  `) +
+            chalk.gray("  |  ") +
             chalk.bold.yellow(tag) +
             chalk.gray("  |  ") +
             modeLabel("plan") +
@@ -247,15 +254,28 @@ export class AgentUI {
         for (const line of logoLines) {
             console.log(this.theme(`│  ${line.padEnd(logoWidth)}  │`));
         }
+        const badge = `C O S M O S  ·  ${this.displayVersion}`;
+        const badgePadLeft = Math.max(0, Math.floor((logoWidth - badge.length) / 2));
+        const badgePadRight = Math.max(0, logoWidth - badge.length - badgePadLeft);
+        console.log(
+            this.theme("│  ") +
+                " ".repeat(badgePadLeft) +
+                chalk.bold.cyan(badge) +
+                " ".repeat(badgePadRight) +
+                this.theme("  │"),
+        );
         console.log(this.theme(`╰${logoBorder}╯`));
         this.displayHeader(mode);
         console.log(
             chalk.gray("  ") +
                 chalk.cyan(this.formatActiveSettings()),
         );
+        console.log(
+            chalk.gray("  Commands: /model · /provider · /reasoning · /diff · /undo · /help"),
+        );
 
         console.log("");
-        console.log(chalk.bold.yellow("  ❯ ") + chalk.gray("Yo, it's me... ") + chalk.bold.white("REXA") + chalk.gray(". What's the plan?"));
+        console.log(chalk.bold.yellow("  ❯ ") + chalk.gray("Yo, it's me... ") + chalk.bold.white("REXA COSMOS") + chalk.gray(". What's the plan?"));
         console.log("");
     }
 
@@ -264,7 +284,7 @@ export class AgentUI {
         const resolved = path.resolve(workspace);
         const home = path.resolve(os.homedir());
         const isBroadWorkspace = resolved === home || resolved === path.parse(resolved).root;
-        this.headerToPromptRows = isBroadWorkspace ? 8 : 7;
+        this.headerToPromptRows = isBroadWorkspace ? 9 : 8;
 
         // console.log(chalk.gray("  Workspace mounted read/write in sandbox: ") + chalk.white(resolved));
         if (isBroadWorkspace) {
@@ -299,19 +319,30 @@ export class AgentUI {
                 const innerWidth = Math.max(32, terminalWidth - 4);
                 const textWidth = Math.max(1, innerWidth - 3);
                 const contentLines = this.splitIntoDisplayLines(value, textWidth);
-                const hint = innerWidth >= 52
-                    ? " Enter send "
-                    : " Enter send ";
-                const availableBorder = Math.max(0, innerWidth - hint.length);
-                const leftBorder = Math.floor(availableBorder / 2);
-                const rightBorder = availableBorder - leftBorder;
+                const statusHintRaw = ` [${mode.toUpperCase()}] · ${providerDisplayName(this.activeSettings.provider)} · ${this.activeSettings.model} · ${this.activeSettings.reasoning} `;
+                const statusHint = this.truncateToWidth(statusHintRaw, Math.max(0, innerWidth - 4));
+                const availableTop = Math.max(0, innerWidth - statusHint.length);
+                const leftTop = Math.floor(availableTop / 2);
+                const rightTop = availableTop - leftTop;
                 const top =
                     chalk.cyan("╭") +
-                    chalk.cyan("─".repeat(leftBorder)) +
-                    chalk.gray(hint) +
-                    chalk.cyan("─".repeat(rightBorder)) +
+                    chalk.cyan("─".repeat(leftTop)) +
+                    chalk.bold.white(statusHint) +
+                    chalk.cyan("─".repeat(rightTop)) +
                     chalk.cyan("╮");
-                const bottom = chalk.cyan(`╰${"─".repeat(innerWidth)}╯`);
+                const bottomHintRaw = innerWidth >= 56
+                    ? " Tab mode · /model · /reasoning · Enter send "
+                    : " Enter send ";
+                const bottomHint = this.truncateToWidth(bottomHintRaw, Math.max(0, innerWidth - 4));
+                const availableBottom = Math.max(0, innerWidth - bottomHint.length);
+                const leftBottom = Math.floor(availableBottom / 2);
+                const rightBottom = availableBottom - leftBottom;
+                const bottom =
+                    chalk.cyan("╰") +
+                    chalk.cyan("─".repeat(leftBottom)) +
+                    chalk.gray(bottomHint) +
+                    chalk.cyan("─".repeat(rightBottom)) +
+                    chalk.cyan("╯");
                 const rows = contentLines.map((line, index) => {
                     const prefix = index === 0
                         ? chalk.cyan.bold(" ❯ ")
@@ -477,7 +508,8 @@ export class AgentUI {
 
         const now = new Date();
         const time = chalk.gray(`${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`);
-        console.log("  " + this.accentTheme("rexa") + chalk.gray(" · ") + time);
+        const modelTag = chalk.cyan(this.formatResponseModelTag());
+        console.log("  " + this.accentTheme("rexa") + chalk.gray(" · ") + modelTag + chalk.gray(" · ") + time);
         console.log("");
 
         // Render markdown first, then wrap each output line
