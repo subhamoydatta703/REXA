@@ -145,7 +145,7 @@ export class AgentUI {
     }
 
     private static displayHeader(mode: AgentMode = "act"): void {
-        const label = `REXA COSMOS · ${this.displayVersion}`;
+        const label = `REXA ${this.displayVersion} · COSMOS`;
         const tag = "Multi-Model Autonomous Engine";
         const toggle = "[PLAN] ↹ ACT  · Tab switches";
         const content = `${label}  |  ${tag}  |  ${toggle}`;
@@ -171,7 +171,7 @@ export class AgentUI {
     }
 
     private static updateHeaderMode(mode: AgentMode, composerContentRows: number = 0): void {
-        const label = `REXA COSMOS · ${this.displayVersion}`;
+        const label = `REXA ${this.displayVersion} · COSMOS`;
         const tag = "Multi-Model Autonomous Engine";
         const modeLabel = (target: AgentMode) => target === mode
             ? chalk.cyan.bold(`[${target.toUpperCase()}]`)
@@ -254,7 +254,7 @@ export class AgentUI {
         for (const line of logoLines) {
             console.log(this.theme(`│  ${line.padEnd(logoWidth)}  │`));
         }
-        const badge = `C O S M O S  ·  ${this.displayVersion}`;
+        const badge = "C O S M O S";
         const badgePadLeft = Math.max(0, Math.floor((logoWidth - badge.length) / 2));
         const badgePadRight = Math.max(0, logoWidth - badge.length - badgePadLeft);
         console.log(

@@ -712,7 +712,7 @@ Environment variables take precedence over credentials stored in the local vault
 
 ### Provider configuration & in-chat controls
 
-REXA COSMOS · v3 supports **Google Gemini**, **OpenAI**, and **Anthropic (Claude)** end-to-end across planning, coding, research, debugging, supervision, guardrails, and context compaction. Provider API keys use environment variables, the OS vault (`keytar`), or encrypted-file storage; ordinary model/reasoning preferences are stored separately in `~/.rexa/config.json`.
+REXA v3 · COSMOS supports **Google Gemini**, **OpenAI**, and **Anthropic (Claude)** end-to-end across planning, coding, research, debugging, supervision, guardrails, and context compaction. Provider API keys use environment variables, the OS vault (`keytar`), or encrypted-file storage; ordinary model/reasoning preferences are stored separately in `~/.rexa/config.json`.
 
 ```bash
 # Masked credential entry; claude is also accepted for anthropic
@@ -744,7 +744,7 @@ Active verified model catalogs (reviewed 2026-12-06; deprecated/retired models e
 
 ## LLM provider integration
 
-REXA COSMOS · v3 routes all model-backed components (`Agent`, `ResearchAgent`, `DebuggingAgent`, `Supervisor`, `InputGuardrails`, `OutputGuardrails`, reflection, and compaction) through a single `LLMProvider` interface managed by `ProviderManager` (with an immutable provider/model/reasoning snapshot locked for the duration of each task):
+REXA v3 · COSMOS routes all model-backed components (`Agent`, `ResearchAgent`, `DebuggingAgent`, `Supervisor`, `InputGuardrails`, `OutputGuardrails`, reflection, and compaction) through a single `LLMProvider` interface managed by `ProviderManager` (with an immutable provider/model/reasoning snapshot locked for the duration of each task):
 
 - **Gemini (`src/providers/gemini/GeminiProvider.ts`)**: Configurable model and `ThinkingLevel` mapping, structured JSON output, bounded transient retries, and authenticated model discovery.
 - **OpenAI (`src/providers/openai/OpenAIProvider.ts`)**: Responses API streaming, fragmented tool-call argument assembly, native continuation preservation, reasoning effort, structured JSON output, bounded transient retries, and model discovery.
@@ -755,7 +755,7 @@ REXA COSMOS · v3 routes all model-backed components (`Agent`, `ResearchAgent`, 
 
 ## Current release and Cosmos status
 
-The current package is `rexa-agent` version **`3.0.0`** (**REXA COSMOS · v3** — *Multi-Model Autonomous Engine*). Package version, CLI `--version`, and the terminal banner all read from `package.json`.
+The current package is `rexa-agent` version **`3.0.0`** (**REXA v3 · COSMOS** — *Multi-Model Autonomous Engine*). Package version, CLI `--version`, and the terminal banner all read from `package.json`.
 
 | Capability | Current state |
 | --- | --- |
@@ -765,7 +765,7 @@ The current package is `rexa-agent` version **`3.0.0`** (**REXA COSMOS · v3** �
 | Secure Gemini, OpenAI, and Anthropic credentials & saved defaults | Implemented (Cosmos Phase 2), with exact-value credential redaction. |
 | Gemini, OpenAI (Responses API), and Anthropic (Messages API) runtime adapters | Implemented and contract-tested (Cosmos Phase 3). Live API smoke checks require user credentials. |
 | Whole-application routing (`ProviderFactory`, `ProviderManager`, `Supervisor`, guardrails, provider-aware UI/errors) | Implemented (Cosmos Phase 4); OpenAI-only and Anthropic-only runs make zero Google API calls. |
-| `/provider`, grouped `/model` (+ reasoning submenu), `/reasoning`, `--provider`/`--model`/`--reasoning` flags, REXA COSMOS · v3 UI | Implemented (Cosmos Phase 5 & Phase 7). |
+| `/provider`, grouped `/model` (+ reasoning submenu), `/reasoning`, `--provider`/`--model`/`--reasoning` flags, REXA v3 · COSMOS UI | Implemented (Cosmos Phase 5 & Phase 7). |
 | Per-session selection metadata, resume precedence, `/new` inheritance, and cross-provider history handoff | Implemented (Cosmos Phase 6). |
 | Local evaluation history/comparison & chronological redacted evidence export (`/evaluations`, `/evaluation-export`) | Implemented under `src/evaluation/`. |
 
