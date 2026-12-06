@@ -1,5 +1,9 @@
 import { AgentUI } from "./AgentUI";
-import { clearActiveSpinner, setCancelKeyHooks } from "./TerminalState";
+import {
+    clearActiveSpinner,
+    setActiveInputHandler,
+    shutdownTerminalInput,
+} from "./TerminalState";
 import type { AgentMode } from "../agent/AgentMode";
 import type { RunCallbacks } from "../agent/RunCallbacks";
 import type { LLMResponse } from "../providers/LLMResponse";
@@ -26,45 +30,49 @@ export class CLI {
         AgentUI.displayBanner(mode);
         AgentUI.displayWorkspace(process.cwd());
 
-        while (true) {
-            let userInput: string;
-            try {
-                const prompt = await AgentUI.getPromptInput(mode);
-                userInput = prompt.value;
-                mode = prompt.mode;
-            } catch {
-                AgentUI.renderExit();
-                break;
-            }
-
-            const trimmed = userInput.trim().toLowerCase();
-            // Only exit on explicit exit/quit commands
-            if (["exit", "quit"].includes(trimmed)) {
-                AgentUI.renderExit();
-                break;
-            }
-
-            if (!trimmed) {
-                continue;
-            }
-            if (userInput.trim().startsWith("/")) {
+        try {
+            while (true) {
+                let userInput: string;
                 try {
-                    const result = await this.commands?.handle(userInput);
-                    if (result) {
-                        mode = result.mode ?? mode;
-                        AgentUI.renderSystemNotice(result.text);
-                    } else {
-                        AgentUI.renderSystemNotice(
-                            "Local commands are unavailable.",
-                        );
-                    }
-                } catch (error) {
-                    AgentUI.renderError(error);
+                    const prompt = await AgentUI.getPromptInput(mode);
+                    userInput = prompt.value;
+                    mode = prompt.mode;
+                } catch {
+                    AgentUI.renderExit();
+                    break;
                 }
-                continue;
-            }
 
-            await this.runTask(userInput, mode);
+                const trimmed = userInput.trim().toLowerCase();
+                // Only exit on explicit exit/quit commands
+                if (["exit", "quit"].includes(trimmed)) {
+                    AgentUI.renderExit();
+                    break;
+                }
+
+                if (!trimmed) {
+                    continue;
+                }
+                if (userInput.trim().startsWith("/")) {
+                    try {
+                        const result = await this.commands?.handle(userInput);
+                        if (result) {
+                            mode = result.mode ?? mode;
+                            AgentUI.renderSystemNotice(result.text);
+                        } else {
+                            AgentUI.renderSystemNotice(
+                                "Local commands are unavailable.",
+                            );
+                        }
+                    } catch (error) {
+                        AgentUI.renderError(error);
+                    }
+                    continue;
+                }
+
+                await this.runTask(userInput, mode);
+            }
+        } finally {
+            shutdownTerminalInput();
         }
     }
 
@@ -126,31 +134,7 @@ export class CLI {
                 toggleExpanded();
             }
         };
-        const attachRawCancel = () => {
-            if (!process.stdin.isTTY) return;
-            if (!process.stdin.isRaw) {
-                try {
-                    process.stdin.setRawMode(true);
-                } catch {
-                    /* Ignore if TTY cannot enter raw mode. */
-                }
-            }
-            process.stdin.resume();
-            process.stdin.on("data", onRawData);
-        };
-        const detachRawCancel = () => {
-            if (!process.stdin.isTTY) return;
-            process.stdin.off("data", onRawData);
-            if (process.stdin.isRaw) {
-                try {
-                    process.stdin.setRawMode(false);
-                } catch {
-                    /* Ignore if TTY already closed. */
-                }
-            }
-        };
-        attachRawCancel();
-        setCancelKeyHooks({ pause: detachRawCancel, resume: attachRawCancel });
+        setActiveInputHandler(onRawData);
         process.on("SIGINT", cancel);
         let streamed = false;
         const callbacks: RunCallbacks = {
@@ -211,8 +195,7 @@ export class CLI {
                 AgentUI.renderError(error);
             }
         } finally {
-            setCancelKeyHooks(undefined);
-            detachRawCancel();
+            setActiveInputHandler(undefined);
             process.off("SIGINT", cancel);
             clearActiveSpinner(spinner);
         }

@@ -5,7 +5,11 @@ import gradient from "gradient-string";
 import ora, { type Ora } from "ora";
 import os from "node:os";
 import path from "node:path";
-import { clearActiveSpinner, setActiveSpinner } from "./TerminalState";
+import {
+    clearActiveSpinner,
+    setActiveInputHandler,
+    setActiveSpinner,
+} from "./TerminalState";
 import { marked } from "marked";
 import { markedTerminal } from "marked-terminal";
 import * as readline from "node:readline";
@@ -285,9 +289,7 @@ export class AgentUI {
         }
 
         return new Promise((resolve, reject) => {
-            const stdin = process.stdin;
             const stdout = process.stdout;
-            const wasRaw = stdin.isRaw;
             let mode = initialMode;
             let value = "";
             let previousContentRows = 0;
@@ -381,14 +383,7 @@ export class AgentUI {
             };
 
             const cleanup = () => {
-                stdin.off("data", onData);
-                if (!wasRaw && stdin.isRaw) {
-                    try {
-                        stdin.setRawMode(false);
-                    } catch {
-                        /* Ignore if TTY already closed. */
-                    }
-                }
+                setActiveInputHandler(undefined);
             };
 
             const onData = (chunk: Buffer | string) => {
@@ -495,15 +490,7 @@ export class AgentUI {
                 }
             };
 
-            if (!stdin.isRaw) {
-                try {
-                    stdin.setRawMode(true);
-                } catch {
-                    /* Ignore if TTY cannot enter raw mode. */
-                }
-            }
-            stdin.resume();
-            stdin.on("data", onData);
+            setActiveInputHandler(onData);
             render();
         });
     }

@@ -1,4 +1,5 @@
 import { password, select, Separator } from "@inquirer/prompts";
+import { resumeRawInput, suspendRawInput } from "./TerminalState";
 import { ModelCatalog } from "../providers/ModelCatalog";
 import { providerDisplayName } from "../providers/ProviderFactory";
 import type { ProviderManager } from "../providers/ProviderManager";
@@ -127,15 +128,32 @@ export class ProviderCommands {
     ) {
         this.readKey =
             deps.readKey ??
-            ((provider) =>
-                password({
-                    message: `Enter your ${providerDisplayName(provider)} API key:`,
-                    mask: "*",
-                }));
+            (async (provider) => {
+                suspendRawInput();
+                try {
+                    return await password({
+                        message: `Enter your ${providerDisplayName(provider)} API key:`,
+                        mask: "*",
+                    });
+                } finally {
+                    resumeRawInput();
+                }
+            });
         this.choose =
             deps.choose ??
-            ((message, choices) =>
-                select({ message, choices, loop: false, pageSize: 18 }));
+            (async (message, choices) => {
+                suspendRawInput();
+                try {
+                    return await select({
+                        message,
+                        choices,
+                        loop: false,
+                        pageSize: 18,
+                    });
+                } finally {
+                    resumeRawInput();
+                }
+            });
     }
 
     async restoreSessionSelection(
@@ -165,7 +183,13 @@ export class ProviderCommands {
     }
 
     async handle(command: string, argument?: string): Promise<string | null> {
-        if (!["/provider", "/model", "/reasoning"].includes(command)) {
+        const normalized =
+            command === "/models"
+                ? "/model"
+                : command === "/providers"
+                  ? "/provider"
+                  : command;
+        if (!["/provider", "/model", "/reasoning"].includes(normalized)) {
             return null;
         }
         if (this.deps.providerManager.isTaskActive()) {
@@ -173,10 +197,10 @@ export class ProviderCommands {
                 "Cannot change provider, model, or reasoning while a task is running. Wait for the current task to finish.",
             );
         }
-        if (command === "/provider") {
+        if (normalized === "/provider") {
             return this.handleProvider(argument);
         }
-        if (command === "/model") {
+        if (normalized === "/model") {
             return this.handleModel(argument);
         }
         return this.handleReasoning(argument);
