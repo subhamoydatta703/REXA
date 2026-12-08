@@ -53,6 +53,7 @@ export class OutputGuardrails {
     async outputValidation(
         response: LLMResponse,
         signal?: AbortSignal,
+        onStatus?: (status: string) => void,
     ): Promise<GuardrailResult> {
         signal?.throwIfAborted();
         if (SecretScanner.containsSecret(response.text)) {
@@ -71,7 +72,12 @@ export class OutputGuardrails {
         }
 
         try {
-            return await this.outputGuardrail(provider, response, signal);
+            return await this.outputGuardrail(
+                provider,
+                response,
+                signal,
+                onStatus,
+            );
         } catch (error) {
             if (signal?.aborted) {
                 throw error;
@@ -94,6 +100,7 @@ export class OutputGuardrails {
         provider: LLMProvider,
         assistantResponse: LLMResponse,
         signal?: AbortSignal,
+        onStatus?: (status: string) => void,
     ): Promise<GuardrailResult> {
         const prompt = buildOutputGuardrailPrompt(assistantResponse);
         const response = await provider.generate(
@@ -101,7 +108,12 @@ export class OutputGuardrails {
             [],
             undefined,
             undefined,
-            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA, signal, fast: true },
+            {
+                responseSchema: GUARDRAIL_RESPONSE_SCHEMA,
+                signal,
+                onStatus,
+                fast: true,
+            },
         );
         if (response.error) {
             throw new Error(response.error.message);

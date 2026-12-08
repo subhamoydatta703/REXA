@@ -22,17 +22,36 @@ export interface NormalizedProviderError {
     retryAfterMs?: number;
 }
 
+export interface RetryNotification {
+    attempt: number;
+    maxRetries: number;
+    delayMs: number;
+    type: ProviderErrorType;
+}
+
 export interface RetryOptions {
     maxRetries?: number;
     baseDelayMs?: number;
     maxDelayMs?: number;
     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+    onRetry?: (info: RetryNotification) => void;
 }
 
 const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_BASE_DELAY_MS = 250;
 const DEFAULT_MAX_DELAY_MS = 5_000;
+const DEFAULT_RATE_LIMIT_MAX_RETRIES = 4;
+const DEFAULT_RATE_LIMIT_BASE_DELAY_MS = 4_000;
+const DEFAULT_RATE_LIMIT_MAX_DELAY_MS = 65_000;
+const RATE_LIMIT_BUFFER_MS = 500;
 const MAX_DISCOVERED_MODELS = 500;
+
+export function formatRetryStatus(info: RetryNotification): string {
+    const seconds = Math.max(1, Math.ceil(info.delayMs / 1000));
+    const label =
+        info.type === "RATE_LIMITED" ? "rate limited" : "temporary error";
+    return `${label}, retrying in ${seconds}s (${info.attempt}/${info.maxRetries})...`;
+}
 
 export function isAbortError(error: unknown, signal?: AbortSignal): boolean {
     if (signal?.aborted) {
@@ -71,32 +90,69 @@ function extractStatus(error: unknown): number | undefined {
     return undefined;
 }
 
-function extractRetryAfterMs(error: unknown): number | undefined {
-    if (!error || typeof error !== "object") {
-        return undefined;
+function extractRetryAfterMs(
+    error: unknown,
+    safeMessage?: string,
+): number | undefined {
+    if (error && typeof error === "object") {
+        const candidate = error as {
+            headers?:
+                | { get?: (name: string) => string | null }
+                | Record<string, string | undefined>;
+        };
+        const headers = candidate.headers;
+        if (headers) {
+            const raw =
+                typeof headers.get === "function"
+                    ? headers.get("retry-after")
+                    : (headers as Record<string, string | undefined>)[
+                          "retry-after"
+                      ] ??
+                      (headers as Record<string, string | undefined>)[
+                          "Retry-After"
+                      ];
+            if (raw) {
+                const seconds = Number(raw);
+                if (Number.isFinite(seconds) && seconds >= 0) {
+                    return Math.round(seconds * 1000);
+                }
+                const dateMs = Date.parse(raw);
+                if (Number.isFinite(dateMs)) {
+                    return Math.max(0, dateMs - Date.now());
+                }
+            }
+        }
     }
-    const candidate = error as {
-        headers?: { get?: (name: string) => string | null } | Record<string, string | undefined>;
-    };
-    const headers = candidate.headers;
-    if (!headers) {
-        return undefined;
-    }
-    const raw =
-        typeof headers.get === "function"
-            ? headers.get("retry-after")
-            : (headers as Record<string, string | undefined>)["retry-after"] ??
-              (headers as Record<string, string | undefined>)["Retry-After"];
-    if (!raw) {
-        return undefined;
-    }
-    const seconds = Number(raw);
-    if (Number.isFinite(seconds) && seconds >= 0) {
-        return Math.round(seconds * 1000);
-    }
-    const dateMs = Date.parse(raw);
-    if (Number.isFinite(dateMs)) {
-        return Math.max(0, dateMs - Date.now());
+    if (safeMessage) {
+        // Gemini RetryInfo JSON: "retryDelay": "24s" or "retryDelay": "24.5s"
+        const jsonDelay = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i.exec(
+            safeMessage,
+        );
+        if (jsonDelay?.[1]) {
+            const seconds = Number(jsonDelay[1]);
+            if (Number.isFinite(seconds) && seconds >= 0) {
+                return Math.round(seconds * 1000);
+            }
+        }
+        // Prose hint: "Please retry in 24.3s" / "retry in 15s"
+        const textSeconds = /\bretry(?:ing)? in (\d+(?:\.\d+)?)\s*s\b/i.exec(
+            safeMessage,
+        );
+        if (textSeconds?.[1]) {
+            const seconds = Number(textSeconds[1]);
+            if (Number.isFinite(seconds) && seconds >= 0) {
+                return Math.round(seconds * 1000);
+            }
+        }
+        const textMs = /\bretry(?:ing)? in (\d+(?:\.\d+)?)\s*ms\b/i.exec(
+            safeMessage,
+        );
+        if (textMs?.[1]) {
+            const ms = Number(textMs[1]);
+            if (Number.isFinite(ms) && ms >= 0) {
+                return Math.round(ms);
+            }
+        }
     }
     return undefined;
 }
@@ -117,7 +173,7 @@ export function normalizeProviderError(
         error instanceof Error ? error.message : String(error ?? "Unknown error");
     const safeMessage = SecretScanner.redact(rawMessage).slice(0, 1000);
     const status = extractStatus(error);
-    const retryAfterMs = extractRetryAfterMs(error);
+    const retryAfterMs = extractRetryAfterMs(error, rawMessage);
 
     if (status === 401 || /invalid api key|unauthorized|authentication/i.test(safeMessage)) {
         return {
@@ -143,19 +199,38 @@ export function normalizeProviderError(
             retryable: false,
         };
     }
-    if (/quota|insufficient_quota|billing|credit balance/i.test(safeMessage)) {
+    // Permanent quota/billing exhaustion (daily caps, zero-limit tier, or out of credits).
+    // Check this before generic 429 handling, while allowing per-minute Gemini 429s
+    // (whose boilerplate mentions "quota" and "billing details") to be retried as RATE_LIMITED.
+    if (
+        /per[ _-]?day|\bdaily\b|requestsperday|\blimit:\s*0\b|insufficient_quota|credit balance|billing_not_active|account_deactivated|out of credits/i.test(
+            safeMessage,
+        )
+    ) {
         return {
             type: "QUOTA_EXCEEDED",
             message: `${provider} quota exceeded: ${safeMessage}`,
             retryable: false,
         };
     }
-    if (status === 429 || /rate limit|too many requests/i.test(safeMessage)) {
+    if (
+        status === 429 ||
+        /rate[ _-]?limit|too many requests|resource_exhausted|exceeded your current quota/i.test(
+            safeMessage,
+        )
+    ) {
         return {
             type: "RATE_LIMITED",
             message: `${provider} rate limit reached: ${safeMessage}`,
             retryable: true,
             retryAfterMs,
+        };
+    }
+    if (/quota|billing/i.test(safeMessage)) {
+        return {
+            type: "QUOTA_EXCEEDED",
+            message: `${provider} quota exceeded: ${safeMessage}`,
+            retryable: false,
         };
     }
     if (
@@ -234,12 +309,11 @@ export async function withBoundedRetry<T>(
         signal?: AbortSignal;
         canRetry?: () => boolean;
         retry?: RetryOptions;
+        onRetry?: (info: RetryNotification) => void;
     } = {},
 ): Promise<T> {
-    const maxRetries = options.retry?.maxRetries ?? DEFAULT_MAX_RETRIES;
-    const baseDelayMs = options.retry?.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
-    const maxDelayMs = options.retry?.maxDelayMs ?? DEFAULT_MAX_DELAY_MS;
     const sleep = options.retry?.sleep ?? sleepWithAbort;
+    const onRetry = options.onRetry ?? options.retry?.onRetry;
 
     for (let attempt = 0; ; attempt++) {
         options.signal?.throwIfAborted();
@@ -251,6 +325,23 @@ export async function withBoundedRetry<T>(
                 error,
                 options.signal,
             );
+            const isRateLimit = normalized.type === "RATE_LIMITED";
+            const maxRetries =
+                options.retry?.maxRetries ??
+                (isRateLimit
+                    ? DEFAULT_RATE_LIMIT_MAX_RETRIES
+                    : DEFAULT_MAX_RETRIES);
+            const baseDelayMs =
+                options.retry?.baseDelayMs ??
+                (isRateLimit
+                    ? DEFAULT_RATE_LIMIT_BASE_DELAY_MS
+                    : DEFAULT_BASE_DELAY_MS);
+            const maxDelayMs =
+                options.retry?.maxDelayMs ??
+                (isRateLimit
+                    ? DEFAULT_RATE_LIMIT_MAX_DELAY_MS
+                    : DEFAULT_MAX_DELAY_MS);
+
             const allowed =
                 normalized.retryable &&
                 attempt < maxRetries &&
@@ -259,10 +350,21 @@ export async function withBoundedRetry<T>(
             if (!allowed) {
                 throw error;
             }
+            const serverDelay =
+                normalized.retryAfterMs !== undefined
+                    ? normalized.retryAfterMs +
+                      (normalized.retryAfterMs > 0 ? RATE_LIMIT_BUFFER_MS : 0)
+                    : undefined;
             const delay = Math.min(
                 maxDelayMs,
-                normalized.retryAfterMs ?? baseDelayMs * 2 ** attempt,
+                serverDelay ?? baseDelayMs * 2 ** attempt,
             );
+            onRetry?.({
+                attempt: attempt + 1,
+                maxRetries,
+                delayMs: delay,
+                type: normalized.type,
+            });
             await sleep(delay, options.signal);
         }
     }

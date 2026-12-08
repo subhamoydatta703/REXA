@@ -110,7 +110,7 @@ export class DebuggingAgent implements DebuggingService {
                     this.tools,
                     DEBUGGING_PROMPT,
                     undefined,
-                    { signal },
+                    { signal, onStatus: this.options.onStatus },
                 ),
                 signal,
             );

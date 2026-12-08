@@ -332,9 +332,6 @@ test("main agent returns distinct results for repeated tools through the shared 
                         DEFAULT_GEMINI_MODEL,
                     );
                 }
-                if (requests === 2) {
-                    return { role: "assistant", text: '{"isGood":true}' };
-                }
                 const results = messages.flatMap(
                     (message) => message.toolResults ?? [],
                 );
@@ -2068,4 +2065,128 @@ test("Ctrl+C cancellation aborts Orchestrator immediately during InputGuardrails
     setTimeout(() => controller.abort(new Error("Task cancelled by user.")), 15);
     await expect(runPromise).rejects.toThrow("Task cancelled by user.");
     expect(supervisorCalled).toBe(false);
+});
+
+test("Gemini 429 RPM errors containing 'quota' and 'billing' retry with parsed retryDelay and emit status", async () => {
+    const delays: number[] = [];
+    const statuses: string[] = [];
+    let attempts = 0;
+    const provider = new GeminiProvider(
+        "test-key",
+        {
+            models: {
+                generateContentStream: (async () => {
+                    attempts++;
+                    if (attempts === 1) {
+                        const err = Object.assign(
+                            new Error(
+                                '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. Please retry in 12s.","status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"12s"}]}}',
+                            ),
+                            { status: 429 },
+                        );
+                        throw err;
+                    }
+                    return (async function* () {
+                        yield {
+                            candidates: [
+                                {
+                                    content: {
+                                        parts: [{ text: "Recovered after cooldown" }],
+                                    },
+                                },
+                            ],
+                        };
+                    })();
+                }) as never,
+            },
+        },
+        {
+            retry: {
+                sleep: async (ms) => {
+                    delays.push(ms);
+                },
+            },
+        },
+    );
+
+    const result = await provider.generate(
+        [{ role: "user", content: "build a todo app" }],
+        [],
+        undefined,
+        undefined,
+        { onStatus: (status) => statuses.push(status) },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.text).toBe("Recovered after cooldown");
+    expect(attempts).toBe(2);
+    expect(delays).toEqual([12_500]);
+    expect(statuses.some((s) => s.includes("rate limited, retrying in 13s (1/4)"))).toBe(
+        true,
+    );
+});
+
+test("Permanent daily or zero-limit Gemini quota errors are not retried", async () => {
+    let attempts = 0;
+    const provider = new GeminiProvider(
+        "test-key",
+        {
+            models: {
+                generateContentStream: (async () => {
+                    attempts++;
+                    throw Object.assign(
+                        new Error(
+                            '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests_per_day, limit: 0","status":"RESOURCE_EXHAUSTED"}}',
+                        ),
+                        { status: 429 },
+                    );
+                }) as never,
+            },
+        },
+        {
+            retry: {
+                sleep: async () => {},
+            },
+        },
+    );
+
+    const result = await provider.generate([
+        { role: "user", content: "build a todo app" },
+    ]);
+    expect(result.error?.type).toBe("QUOTA_EXCEEDED");
+    expect(attempts).toBe(1);
+});
+
+test("Coding agent executes tool calls directly without an extra per-step reflectOnPlan LLM call", async () => {
+    const registry = new ToolRegistry();
+    registry.registerTool({
+        name: "read_file",
+        effect: "read",
+        description: "read fixture",
+        parameters: z.object({ path: z.string() }),
+        execute: async () => ({ content: "1: ok" }),
+    });
+    let llmCalls = 0;
+    const llm: LLMProvider = {
+        generate: async () => {
+            llmCalls++;
+            if (llmCalls === 1) {
+                return {
+                    role: "assistant",
+                    text: "",
+                    toolcalls: [
+                        { id: "c1", name: "read_file", params: { path: "a.ts" } },
+                    ],
+                };
+            }
+            return { role: "assistant", text: "Done." };
+        },
+    };
+    const agent = new Agent(llm, registry, 10, "REXA", { stop: async () => {} });
+    Object.assign(agent, {
+        inputGuardrails: { validate: async () => ({ isSafe: true }) },
+        outputGuardrails: { outputValidation: async () => ({ isSafe: true }) },
+    });
+    const result = await agent.run("inspect a.ts", "act");
+    expect(result.text).toBe("Done.");
+    expect(llmCalls).toBe(2);
 });

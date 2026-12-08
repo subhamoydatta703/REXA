@@ -17,6 +17,7 @@ import {
 import type { ProviderSettings, ReasoningLevel } from "../ProviderSettings";
 import { ModelCatalog } from "../ModelCatalog";
 import {
+    formatRetryStatus,
     isAbortError,
     normalizeProviderError,
     validateDiscoveredModelIds,
@@ -178,6 +179,8 @@ export class GeminiProvider implements LLMProvider {
                     signal,
                     canRetry: () => !emittedOutput,
                     retry: this.retry,
+                    onRetry: (info) =>
+                        callbacks?.onStatus?.(formatRetryStatus(info)),
                 },
             );
         } catch (error) {
