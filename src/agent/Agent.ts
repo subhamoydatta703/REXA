@@ -7,7 +7,6 @@ import { InputGuardrails } from "../guardrails/input/InputGuardrails";
 import { OutputGuardrails } from "../guardrails/output/OutputGuardrails";
 import { logger } from "../logger/AgentLogger";
 import { sandboxManager } from "../tools/ExecutionManager";
-import { MEMORY_SEARCH_RULES_PROMPT } from "../tools/MemorySearchRules";
 import type { AgentMode } from "./AgentMode";
 import type { RunCallbacks } from "./RunCallbacks";
 import { emitEvidence } from "./RunCallbacks";
@@ -356,46 +355,6 @@ ${modeInstructions}
 `;
     }
 
-    private async reflectOnPlan(
-        response: LLMResponse,
-        signal?: AbortSignal,
-    ): Promise<{ isGood: boolean; feedback?: string }> {
-        signal?.throwIfAborted();
-        const reflectionPrompt = `
-You have proposed the following plan (tool calls):
-${JSON.stringify(response.toolcalls, null, 2)}
-
-Review this plan against the goal and previous steps. 
-Is this plan necessary, correct, and optimal? 
-If there are any issues (e.g., redundant tools, hallucinated parameters, or a better way to achieve the goal), please provide feedback.
-Reply with JSON: { "isGood": boolean, "feedback": string }
-`;
-
-        const activeSelection = this.getProviderSettings?.();
-        const modelMessages = activeSelection
-            ? prepareMessagesForSelection(this.messages, activeSelection)
-                  .messages
-            : this.messages;
-        const reflectionResponse = await this.llm.generate(
-            [
-                ...modelMessages,
-                { role: "assistant", content: response.text || "" },
-                { role: "user", content: reflectionPrompt },
-            ],
-            [],
-            this.getSystemPrompt(),
-            MEMORY_SEARCH_RULES_PROMPT,
-            { signal },
-        );
-
-        try {
-            const result = JSON.parse(reflectionResponse.text);
-            return { isGood: result.isGood, feedback: result.feedback };
-        } catch (e) {
-            return { isGood: true }; // Default to proceed if reflection fails
-        }
-    }
-
     private async executeToolCall(
         toolCall: ToolCall,
         dispatcher: ToolDispatcher,
@@ -473,6 +432,7 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
         const finalResponse = await this.outputGuardrails.outputValidation(
             response,
             callbacks?.signal,
+            callbacks?.onStatus,
         );
         emitEvidence(callbacks, {
             kind: "guardrail",
@@ -581,6 +541,7 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
             const inputValidation = await this.inputGuardrails.validate(
                 context,
                 callbacks?.signal,
+                callbacks?.onStatus,
             );
             emitEvidence(callbacks, {
                 kind: "guardrail",
@@ -654,7 +615,7 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
                     tools,
                     systemPrompt,
                     undefined,
-                    { signal: callbacks?.signal },
+                    { signal: callbacks?.signal, onStatus: callbacks?.onStatus },
                 );
                 if (response.error) {
                     throw new Error(response.error.message);
@@ -702,20 +663,6 @@ Reply with JSON: { "isGood": boolean, "feedback": string }
                         editRecovery,
                         callbacks,
                     );
-                }
-
-                // Review the proposed tool calls before execution.
-                callbacks?.onStatus?.("reviewing plan...");
-                const reflection = await this.reflectOnPlan(
-                    response,
-                    callbacks?.signal,
-                );
-                if (!reflection.isGood) {
-                    this.messages.push({
-                        role: "assistant",
-                        content: `Reflection on proposed plan: ${reflection.feedback}. I should reconsider.`,
-                    });
-                    continue; // Skip execution and re-generate
                 }
 
                 // Record baseline evidence before the tool-call turn so calls

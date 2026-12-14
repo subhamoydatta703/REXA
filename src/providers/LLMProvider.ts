@@ -3,7 +3,10 @@ import { type Tool } from "../tools/ToolRegistry";
 import type { LLMResponse } from "../providers/LLMResponse";
 import type { RunCallbacks } from "../agent/RunCallbacks";
 
-export type GenerateCallbacks = Pick<RunCallbacks, "onToken" | "signal"> & {
+export type GenerateCallbacks = Pick<
+    RunCallbacks,
+    "onToken" | "onStatus" | "signal"
+> & {
     responseSchema?: Record<string, unknown>;
     /** Hint for internal classifier calls (Supervisor/Guardrails) to use minimal reasoning latency. */
     fast?: boolean;

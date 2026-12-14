@@ -136,7 +136,7 @@ export class ResearchAgent {
                     tools,
                     ResearchAgentPrompt,
                     undefined,
-                    { signal },
+                    { signal, onStatus: callbacks?.onStatus },
                 ),
                 signal,
             );

@@ -32,6 +32,7 @@ export class Orchestrator {
                 timestamp: new Date(),
             },
             signal,
+            callbacks?.onStatus,
         );
         signal?.throwIfAborted();
         emitEvidence(callbacks, {
@@ -49,7 +50,11 @@ export class Orchestrator {
                   route: "RESEARCH_ONLY" as const,
                   reason: "Explicit URL inspection",
               }
-            : await this.supervisor.decide(content, signal);
+            : await this.supervisor.decide(
+                  content,
+                  signal,
+                  callbacks?.onStatus,
+              );
         signal?.throwIfAborted();
 
         const validatedCallbacks: RunCallbacks = {

@@ -8,6 +8,7 @@ import type { LLMResponse } from "../LLMResponse";
 import type { ProviderSettings, ReasoningLevel } from "../ProviderSettings";
 import { ModelCatalog } from "../ModelCatalog";
 import {
+    formatRetryStatus,
     isAbortError,
     normalizeProviderError,
     parseToolArguments,
@@ -337,6 +338,8 @@ export class OpenAIProvider implements LLMProvider {
                     signal,
                     canRetry: () => !emittedOutput,
                     retry: this.retry,
+                    onRetry: (info) =>
+                        callbacks?.onStatus?.(formatRetryStatus(info)),
                 },
             );
         } catch (error) {

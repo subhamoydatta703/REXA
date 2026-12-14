@@ -53,6 +53,7 @@ export class InputGuardrails {
     async validate(
         context: GuardrailContext,
         signal?: AbortSignal,
+        onStatus?: (status: string) => void,
     ): Promise<GuardrailResult> {
         signal?.throwIfAborted();
         const trimmed = context.input.trim().toLowerCase();
@@ -95,6 +96,7 @@ export class InputGuardrails {
                 provider,
                 context.input,
                 signal,
+                onStatus,
             );
             if (llmResult.isSafe === false) {
                 return {
@@ -121,6 +123,7 @@ export class InputGuardrails {
         provider: LLMProvider,
         userQuery: string,
         signal?: AbortSignal,
+        onStatus?: (status: string) => void,
     ): Promise<GuardrailResult> {
         const prompt = buildInputGuardrailPrompt(userQuery);
         const response = await provider.generate(
@@ -128,7 +131,12 @@ export class InputGuardrails {
             [],
             undefined,
             undefined,
-            { responseSchema: GUARDRAIL_RESPONSE_SCHEMA, signal, fast: true },
+            {
+                responseSchema: GUARDRAIL_RESPONSE_SCHEMA,
+                signal,
+                onStatus,
+                fast: true,
+            },
         );
         if (response.error) {
             throw new Error(response.error.message);

@@ -35,6 +35,7 @@ export class Supervisor {
     async decide(
         query: string,
         signal?: AbortSignal,
+        onStatus?: (status: string) => void,
     ): Promise<SupervisorDecision> {
         signal?.throwIfAborted();
         try {
@@ -44,7 +45,12 @@ export class Supervisor {
                 [],
                 undefined,
                 undefined,
-                { responseSchema: SUPERVISOR_RESPONSE_SCHEMA, signal, fast: true },
+                {
+                    responseSchema: SUPERVISOR_RESPONSE_SCHEMA,
+                    signal,
+                    onStatus,
+                    fast: true,
+                },
             );
             signal?.throwIfAborted();
             if (response.error) {

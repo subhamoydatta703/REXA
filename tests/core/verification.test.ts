@@ -715,7 +715,6 @@ test("agent writes a real test, repairs source, reruns Bun tests, persists evide
         'import { test, expect } from "bun:test"; import { handleRequest } from "./routes"; test("wrong passwords are rejected", () => expect(handleRequest(new Request("https://fixture.test/profile", { headers: { password: "wrong" } })).status).toBe(401)); test("correct passwords work", () => expect(handleRequest(new Request("https://fixture.test/profile", { headers: { password: "correct" } })).status).toBe(200));';
     const responses: LLMResponse[] = [
         call("read_file", { path: "login.ts" }),
-        { role: "assistant", text: '{"isGood":true}' },
         call("code_tool", {
             operation: "edit",
             path: "login.ts",
@@ -723,7 +722,6 @@ test("agent writes a real test, repairs source, reruns Bun tests, persists evide
                 { type: "replace", target: "true", content: "Boolean(1)" },
             ],
         }),
-        { role: "assistant", text: '{"isGood":true}' },
         { role: "assistant", text: "Login feature is ready for checking." },
         call("read_file", { path: "login.ts" }),
         call("code_tool", {
