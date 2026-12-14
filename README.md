@@ -1,6 +1,6 @@
 # REXA v3 · COSMOS
 
-> **Autonomous Multi-Model Terminal Agent Harness** — engineered to understand software tasks, conduct external web research, reflect on tool plans before execution, safely modify codebases with automated verification, execute commands inside an isolated Docker sandbox, enforce dual-layer safety guardrails with entropy-based secret scanning, and retain explicit user preferences across sessions.
+> **Autonomous Multi-Model Terminal Agent Harness** — engineered to understand software tasks, conduct external web research, safely modify codebases with automated verification, execute commands inside an isolated Docker sandbox, enforce dual-layer safety guardrails with entropy-based secret scanning, and retain explicit user preferences across sessions.
 
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/subhamoydatta703/REXA" alt="License"></a>
@@ -92,14 +92,14 @@ bun link
 
 ## Key Capabilities
 
-- **Multi-Model Cosmos Engine (`v3.0.0`)**: First-class end-to-end routing across **Google**, **OpenAI** (Responses API), and **Anthropic** (Messages API)—covering planning, coding, research, debugging, supervision, guardrails, and context compaction with zero hidden provider lock-in.
+- **Multi-Model Cosmos Engine (`v3.0.1`)**: First-class end-to-end routing across **Google**, **OpenAI** (Responses API), and **Anthropic** (Messages API)—covering planning, coding, research, debugging, supervision, guardrails, and context compaction with zero hidden provider lock-in.
 - **Intelligent Multi-Agent Routing**: Dynamically classifies requests into `DIRECT`, `CODE_ONLY`, `RESEARCH_ONLY`, or `RESEARCH_AND_CODE` workflows.
-- **Enforced Plan / Act Modes**: Toggle instantly with `Tab`. `PLAN` mode enforces a read-and-web-only tool allowlist at dispatch; `ACT` mode enables full implementation with pre-execution plan reflection and permission checks.
+- **Enforced Plan / Act Modes**: Toggle instantly with `Tab`. `PLAN` mode enforces a read-and-web-only tool allowlist at dispatch; `ACT` mode enables full implementation with `ToolDispatcher` validation and permission checks.
 - **Controlled Hash-Verified Editing**: Whole-file SHA-256 verification, batch validation, checkpoints, `/diff`, `/undo`, and stale-file conflict recovery prevent blind overwrites.
 - **Automated Verification & Bounded Repair**: A dedicated `DebuggingAgent` prepares or reuses behavior-focused tests, executes permission-controlled checks, investigates new failures, and runs up to two bounded repair-and-retest rounds.
 - **Docker Sandbox Isolation**: `execute_command` runs inside a capability-dropped, non-root `ubuntu:22.04` container with CPU, memory, PID, and timeout limits managed by a Bun process-group supervisor.
 - **Dual Guardrails & Secret Scanning**: Combines Shannon entropy (`> 4.5`) and pattern-based secret scanning with provider-backed input and output safety classification.
-- **Live Expandable Activity Stream**: Press `Ctrl+O` while REXA is working (or after a turn) to expand or collapse live routing, tool, and step activity; press `Ctrl+C` for immediate task cancellation.
+- **Live Expandable Activity Stream**: Press `Ctrl+O` while REXA is working to expand or collapse live routing, tool, and step activity; press `Ctrl+C` for immediate task cancellation.
 - **Workspace Sessions & Cross-Provider Handoff**: Local workspace-scoped conversations persist provider/model/reasoning metadata and sanitize provider-native state when switching models mid-session.
 - **Local Evaluation History & Evidence Export**: Automatically records compact run summaries, compares compatible revisions, and exports chronological redacted JSON/Markdown evidence bundles.
 
@@ -107,7 +107,7 @@ bun link
 
 ## Multi-Provider Engine & Model Catalog
 
-All model-backed subsystems (`Agent`, `ResearchAgent`, `DebuggingAgent`, `Supervisor`, `InputGuardrails`, `OutputGuardrails`, reflection, and compaction) route through a single `LLMProvider` abstraction managed by `ProviderManager`. Each task locks an immutable provider/model/reasoning snapshot for deterministic execution.
+All model-backed subsystems (`Agent`, `ResearchAgent`, `DebuggingAgent`, `Supervisor`, `InputGuardrails`, `OutputGuardrails`, and compaction) route through a single `LLMProvider` abstraction managed by `ProviderManager`. Each task locks an immutable provider/model/reasoning snapshot for deterministic execution.
 
 ### Active Model Catalogs
 
@@ -135,7 +135,7 @@ rexa --provider claude --model claude-opus-5-5
 
 Inside an interactive session:
 - `/model` (or `/models`) — opens a grouped picker across **Google**, **OpenAI**, and **Anthropic** showing `(configured)` / `(not configured)` status, switches providers automatically, and prompts for supported reasoning effort. Use `/model <model-id>` to switch in one step.
-- `/provider` — switches providers and restores each provider's last remembered model and reasoning setting.
+- `/provider` (or `/providers`) — switches providers and restores each provider's last remembered model and reasoning setting.
 - `/reasoning` — adjusts reasoning effort for the active model (`/reasoning <level>` or `/reasoning default`).
 
 When switching providers or models mid-session, `SessionRecovery` recovers any interrupted tool turns and strips incompatible provider-native metadata while preserving readable history and complete tool-call/result pairs.
@@ -161,7 +161,7 @@ User Input
   ▼
 [Coding Agent Loop] (up to 60 steps, configurable via --max-steps)
   ├── 1. Generate plan & tool calls via active LLMProvider snapshot
-  ├── 2. Pre-execution plan reflection & ToolDispatcher validation
+  ├── 2. ToolDispatcher mode & permission validation
   ├── 3. Execute approved tools (Docker sandbox / hash-verified file edits)
   └── 4. Iterate on tool feedback until completion candidate
   │
@@ -193,7 +193,7 @@ Final workspace-stability check ──► EvaluationTracker record ──► Ter
 ### Specialized Agents
 
 - **Research Agent (`src/agent/ResearchAgent.ts`)**: Strictly read-only and external (`search` and `read_url` only). Cannot inspect local files, write code, or run shell commands. Passes findings to the Coding Agent as bounded untrusted source data (up to 40,000 characters).
-- **Coding Agent (`src/agent/Agent.ts`)**: Performs repository discovery (`glob_files`, `search_code`, `read_file`), pre-execution plan reflection, validated file edits (`code_tool`), and sandboxed command execution (`execute_command`).
+- **Coding Agent (`src/agent/Agent.ts`)**: Performs repository discovery (`glob_files`, `search_code`, `read_file`), validated file edits (`code_tool`), and sandboxed command execution (`execute_command`).
 - **Debugging Agent (`src/agent/DebuggingAgent.ts`)**: Inspects connected source files and test infrastructure, creates or reuses behavior-focused tests, and investigates recorded failures. It has read/edit tools only—every test command is executed by `VerificationRunner` through normal permission checks.
 
 ---
@@ -217,7 +217,7 @@ REXA's terminal UI (`REXA v3 · COSMOS`) runs on a single persistent raw-mode `s
 | `/provider [name]` | Switch between Google (`gemini`), OpenAI (`openai`), and Anthropic (`claude`). |
 | `/reasoning [level]` | Set reasoning effort for the active model (`default` or a supported effort level). |
 | `/continue` | Resume the latest saved conversation for the current workspace. |
-| `/resume [id]` | Pick a saved conversation for this workspace, or resume `<id>` directly. |
+| `/resume [id]` *(or `/resume-chat [id]`)* | Pick a saved conversation for this workspace, or resume `<id>` directly. |
 | `/new` | Start a fresh conversation in `ACT` mode while inheriting the active provider selection. |
 | `/compact` | Summarize older conversation history while preserving recent turns and original requests. |
 | `/diff` | Display the diff for the latest edit checkpoint. |
@@ -345,7 +345,7 @@ File tools automatically block symlink escapes and protected paths (`.git`, `nod
 
 Credentials are stored in the OS native credential vault (`keytar`: macOS Keychain, Windows Credential Manager, Linux Secret Service) with an AES-256-GCM encrypted file fallback. Non-secret preferences live in `~/.rexa/config.json`.
 
-### CLI Configuration Commands
+### CLI Commands & Startup Flags
 
 ```bash
 rexa login                                            # Authenticate REXA CLI account
@@ -353,9 +353,16 @@ rexa logout                                           # Remove REXA authenticati
 rexa config set-provider-key <gemini|openai|anthropic> # Store or replace a provider API key
 rexa config set-provider <provider> [--model <id>] [--reasoning <level>]
 rexa config show-provider                             # View active defaults (no secrets)
-rexa config set-tavily-key                            # Optional Tavily search/extraction key
+rexa config set-key [key]                             # Legacy alias to store Gemini API key
+rexa config set-tavily-key [key]                      # Optional Tavily search/extraction key
 rexa config set-brightdata-key                        # Optional Bright Data token for LinkedIn
 ```
+
+Common startup flags for `rexa`:
+- `--continue` / `--resume <id>` — resume the latest or a specific saved workspace conversation
+- `--provider <provider>` / `--model <id>` / `--reasoning <level>` — override provider settings for a single run
+- `-m, --max-steps <number>` — maximum agent steps per task (default: `60`)
+- `-n, --name <string>` — override the agent display name (default: `REXA`)
 
 ### Environment Variables
 
@@ -402,10 +409,13 @@ Environment variables always take precedence over credentials stored in the loca
 │   ├── guardrails/                  # InputGuardrails, OutputGuardrails, SecretScanner
 │   ├── cli/                         # AgentCLI, AgentUI, TerminalState, ProviderCommands, LocalCommands
 │   ├── config/                      # ConfigManager (keytar + AES-256-GCM storage)
+│   ├── logger/                      # AgentLogger (secret-redacted terminal logger)
+│   ├── types/                       # Ambient TypeScript declarations
 │   └── utils/                       # ErrorTranslator, cancellation, sanitization, leases
+├── tests/                           # Core, web, browser, and Docker test suites
 ├── docker-compose.yaml              # Sandbox container orchestration
 ├── sandbox.Dockerfile               # Ubuntu 22.04 sandbox image
-└── package.json                     # rexa-agent v3.0.0
+└── package.json                     # rexa-agent v3.0.1
 ```
 
 ---
