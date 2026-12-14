@@ -1786,7 +1786,7 @@ test("Phase 7 keeps three verification files, aligns v3 version, and runs connec
         "VerificationRunner.ts",
         "VerificationWorkflow.ts",
     ]);
-    expect(packageJson.version).toBe("3.0.0");
+    expect(packageJson.version).toMatch(/^3\.\d+\.\d+$/);
     expect(AgentUI.packageVersion).toBe(packageJson.version);
     expect(
         AgentUI.formatResponseModelTag({
